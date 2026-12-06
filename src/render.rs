@@ -59,11 +59,17 @@ pub struct Wrapped {
     pub session_count: usize,
     pub user_msgs: usize,
     pub busiest_day: (String, usize),
-    pub relatable_html: String,
+    pub relatable_html_en: String,
+    pub relatable_html_vi: String,
     pub archetype_name: String,
+    pub archetype_name_vi: String,
     pub archetype_desc: String,
+    pub archetype_desc_vi: String,
     pub archetype_badges: String,
-    pub footer_note: String,
+    pub footer_note_en: String,
+    pub footer_note_vi: String,
+    pub streak_unit_en: String,
+    pub streak_unit_vi: String,
     pub yoy_line: String,
     /// Commit options for the guess-before-reveal slide (low, correct, high)
     pub guess_options: (u32, u32, u32),
@@ -77,7 +83,7 @@ pub fn render_html(github: &GithubStats, sessions: &SessionStats, year: u16) -> 
 fn build_wrapped(github: &GithubStats, sessions: &SessionStats, year: u16) -> Wrapped {
     let commits = github.total_commits;
     let sessions_count = sessions.total_sessions;
-    let relatable_html = build_relatable(github, sessions);
+    let (relatable_html_en, relatable_html_vi) = build_relatable(github, sessions);
 
     let yoy_line = if github.prev_year_commits > 0 && commits > 0 {
         let delta = (commits as i64 - github.prev_year_commits as i64) * 100
@@ -91,7 +97,7 @@ fn build_wrapped(github: &GithubStats, sessions: &SessionStats, year: u16) -> Wr
         String::new()
     };
 
-    let (arch, desc, badges) = derive_archetype(github, sessions);
+    let (arch, arch_vi, desc, desc_vi, badges) = derive_archetype(github, sessions);
 
     let hero_lang = github
         .language_breakdown
@@ -115,10 +121,29 @@ fn build_wrapped(github: &GithubStats, sessions: &SessionStats, year: u16) -> Wr
 
     let dow_chart_html = render_dow_chart(&github.day_of_week);
 
-    let footer_note = if commits == 0 {
-        "note: GitHub API may not reflect all local commits".to_owned()
+    let (footer_note_en, footer_note_vi) = if commits == 0 {
+        (
+            "note: GitHub API may not reflect all local commits".to_owned(),
+            "dữ liệu từ GitHub API · có thể chưa bao gồm commit local".to_owned(),
+        )
     } else {
-        "commits via GitHub contributions API · may not include local-only work".to_owned()
+        (
+            "commits via GitHub contributions API · may not include local-only work".to_owned(),
+            "dữ liệu từ GitHub API · có thể chưa bao gồm commit local".to_owned(),
+        )
+    };
+
+    let streak_weeks = github.longest_streak / 7;
+    let (streak_unit_en, streak_unit_vi) = if streak_weeks >= 1 {
+        (
+            format!("that's {} week{} of daily commits", streak_weeks, if streak_weeks > 1 { "s" } else { "" }),
+            format!("tương đương {} tuần commit liên tục", streak_weeks),
+        )
+    } else {
+        (
+            format!("{} consecutive days", github.longest_streak),
+            format!("{} ngày liên tiếp", github.longest_streak),
+        )
     };
 
     // Guess options: low = ~40% of real, correct = real, high = ~180%
@@ -147,74 +172,112 @@ fn build_wrapped(github: &GithubStats, sessions: &SessionStats, year: u16) -> Wr
         session_count: sessions_count,
         user_msgs: sessions.total_user_messages,
         busiest_day: sessions.busiest_day.clone(),
-        relatable_html,
+        relatable_html_en,
+        relatable_html_vi,
         archetype_name: arch,
+        archetype_name_vi: arch_vi,
         archetype_desc: desc,
+        archetype_desc_vi: desc_vi,
         archetype_badges: badges,
-        footer_note,
+        footer_note_en,
+        footer_note_vi,
+        streak_unit_en,
+        streak_unit_vi,
         yoy_line,
         guess_options,
     }
 }
 
-fn build_relatable(github: &GithubStats, sessions: &SessionStats) -> String {
-    let mut items = String::new();
+fn build_relatable(github: &GithubStats, sessions: &SessionStats) -> (String, String) {
+    let mut en = String::new();
+    let mut vi = String::new();
     let commits = github.total_commits;
 
     if commits > 0 {
         let days = 365u32;
         let per = (days as f64 / commits as f64).round() as u32;
         if per >= 1 {
-            let s = if per == 1 {
-                "one commit <em>every day</em> of the year".to_owned()
+            let (s_en, s_vi) = if per == 1 {
+                (
+                    "= một commit <em>mỗi ngày</em> trong năm".to_owned(),
+                    "= một commit <em>mỗi ngày</em> trong năm".to_owned(),
+                )
             } else {
-                format!("a commit <em>every {} days</em>", per)
+                (
+                    format!("= a commit <em>every {} days</em>", per),
+                    format!("= một commit <em>mỗi {} ngày</em>", per),
+                )
             };
-            items.push_str(&relatable_row(
+            en.push_str(&relatable_row(
                 &format!("{} commits", commits),
-                &format!("= {s}"),
+                &s_en,
+            ));
+            vi.push_str(&relatable_row(
+                &format!("{} commits", commits),
+                &s_vi,
             ));
         }
     }
-    append_session_relatable(sessions, &mut items);
-    append_streak_relatable(github, &mut items);
+    append_session_relatable(sessions, &mut en, &mut vi);
+    append_streak_relatable(github, &mut en, &mut vi);
 
-    if items.is_empty() {
-        items.push_str(&relatable_row("not enough data", "for relatable units"));
+    if en.is_empty() {
+        en.push_str(&relatable_row("not enough data", "for relatable units"));
+        vi.push_str(&relatable_row("chưa đủ dữ liệu", "để tính tỉ lệ"));
     }
-    items
+    (en, vi)
 }
-fn append_session_relatable(sessions: &SessionStats, items: &mut String) {
+
+fn append_session_relatable(sessions: &SessionStats, en: &mut String, vi: &mut String) {
     let (d0, d1) = parse_dates(&sessions.date_range.0, &sessions.date_range.1);
     let span_days = days_between(&d0, &d1).unwrap_or(365).max(1) as f64;
     if sessions.total_sessions > 0 {
         let per_week = (sessions.total_sessions as f64 / (span_days / 7.0)).round();
-        items.push_str(&relatable_row(
+        let n = per_week.max(1.0) as u32;
+        en.push_str(&relatable_row(
             &format!("{} sessions", sessions.total_sessions),
-            &format!("~{} sessions <em>a week</em>", per_week.max(1.0) as u32),
+            &format!("~{} sessions <em>a week</em>", n),
+        ));
+        vi.push_str(&relatable_row(
+            &format!("{} phiên", sessions.total_sessions),
+            &format!("~{} phiên <em>mỗi tuần</em>", n),
         ));
     }
 
     if sessions.total_user_messages > 0 {
-        items.push_str(&relatable_row(
+        en.push_str(&relatable_row(
             "you wrote",
             &format!("~<em>{} messages</em> to your AI", sessions.total_user_messages),
+        ));
+        vi.push_str(&relatable_row(
+            "bạn đã gửi",
+            &format!("~<em>{} tin nhắn</em> gửi AI", sessions.total_user_messages),
         ));
     }
 }
 
-fn append_streak_relatable(github: &GithubStats, items: &mut String) {
+fn append_streak_relatable(github: &GithubStats, en: &mut String, vi: &mut String) {
     if github.longest_streak >= 7 {
         let weeks = github.longest_streak / 7;
         let pct = ((github.longest_streak as f64 / 365.0) * 100.0).round() as u32;
-        let unit = if weeks >= 1 {
-            format!("that's <em>{} week{}</em> of daily commits", weeks, if weeks > 1 { "s" } else { "" })
+        let (unit_en, unit_vi) = if weeks >= 1 {
+            (
+                format!("that's <em>{} week{}</em> of daily commits", weeks, if weeks > 1 { "s" } else { "" }),
+                format!("tương đương <em>{} tuần</em> commit liên tục", weeks),
+            )
         } else {
-            format!("that's <em>{} days straight</em>", github.longest_streak)
+            (
+                format!("that's <em>{} days straight</em>", github.longest_streak),
+                format!("<em>{} ngày</em> không ngừng nghỉ", github.longest_streak),
+            )
         };
-        items.push_str(&relatable_row(
+        en.push_str(&relatable_row(
             &format!("{}-day streak", github.longest_streak),
-            &format!("{} — <em>{}% of the year</em>", unit, pct),
+            &format!("{} — <em>{}% of the year</em>", unit_en, pct),
+        ));
+        vi.push_str(&relatable_row(
+            &format!("streak {} ngày", github.longest_streak),
+            &format!("{} — <em>{}% trong năm</em>", unit_vi, pct),
         ));
     }
 }
@@ -267,7 +330,7 @@ fn days_between(a: &(i32, u32, u32), b: &(i32, u32, u32)) -> Option<u32> {
 fn derive_archetype(
     github: &GithubStats,
     sessions: &SessionStats,
-) -> (String, String, String) {
+) -> (String, String, String, String, String) {
     let mut hours = [0u32; 2]; // [night 22:00-04:59, day 08:00-16:59]
     for (h, c) in github.commit_hours.iter().enumerate() {
         if (22..=23).contains(&h) || (0..=4).contains(&h) {
@@ -284,40 +347,45 @@ fn derive_archetype(
         }
     }
 
-    let (arch, desc) = if hours[0] > hours[1] {
+    let (arch, arch_vi, desc, desc_vi) = if hours[0] > hours[1] {
         (
             "NIGHT-OWL MODE".to_owned(),
+            "CHẾ ĐỘ CÚ ĐÊM".to_owned(),
             "Your best code shipped while the rest of the world slept. 22:00–05:00 is your prime time.".to_owned(),
+            "Code tốt nhất của bạn ra đời lúc cả thế giới đang ngủ. 22:00–05:00 là giờ vàng.".to_owned(),
         )
     } else {
         (
             "9-TO-5 GRINDER".to_owned(),
+            "KIỂU 9-TO-5".to_owned(),
             "You code like a job even when it's passion. Business hours are your battlefield.".to_owned(),
+            "Bạn code như đi làm, kể cả khi đó là đam mê. Giờ hành chính là chiến trường của bạn.".to_owned(),
         )
     };
 
     let mut badges = String::new();
     if github.language_breakdown.len() >= 5 {
-        badges.push_str(&badge_html("POLYGLOT", "5+ languages"));
+        badges.push_str(&badge_html("POLYGLOT", "5+ languages", "5+ ngôn ngữ"));
     }
     if github.longest_streak >= 14 {
-        badges.push_str(&badge_html("STREAK RUNNER", "14+ day streak"));
+        badges.push_str(&badge_html("STREAK RUNNER", "14+ day streak", "streak 14+ ngày"));
     }
     if sessions.total_sessions >= 50 && !sessions.top_tools.is_empty() {
-        badges.push_str(&badge_html("AI ORCHESTRATOR", "50+ AI sessions"));
+        badges.push_str(&badge_html("AI ORCHESTRATOR", "50+ AI sessions", "50+ phiên AI"));
     }
     if github.total_prs >= 5 {
-        badges.push_str(&badge_html("SHIPPER", "5+ PRs merged"));
+        badges.push_str(&badge_html("SHIPPER", "5+ PRs merged", "5+ PRs đã merge"));
     }
 
-    (arch, desc, badges)
+    (arch, arch_vi, desc, desc_vi, badges)
 }
 
-fn badge_html(name: &str, reason: &str) -> String {
+fn badge_html(name: &str, reason_en: &str, reason_vi: &str) -> String {
     format!(
-        r#"<div class="arch-badge"><span class="badge-name">+{name}</span><span class="badge-reason">{reason}</span></div>"#,
+        r#"<div class="arch-badge"><span class="badge-name">+{name}</span><span class="badge-reason" data-en="{reason_en}" data-vi="{reason_vi}">{reason_en}</span></div>"#,
         name = name,
-        reason = reason,
+        reason_en = reason_en,
+        reason_vi = reason_vi,
     )
 }
 
@@ -531,7 +599,7 @@ fn render_document(w: &Wrapped) -> String {
     <div class="slide-hero reveal-el" data-target="{count}">{count}</div>
     <div class="slide-label reveal-el" data-en="commits on {date_fmt}" data-vi="commit vào {date_fmt}">commits on {date_fmt}</div>
     <div class="slide-sub reveal-el">{date}</div>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
             count = count,
@@ -542,12 +610,8 @@ fn render_document(w: &Wrapped) -> String {
         String::new()
     };
 
-    let streak_weeks = w.longest_streak / 7;
-    let streak_unit = if streak_weeks >= 1 {
-        format!("that's {} week{} of daily commits", streak_weeks, if streak_weeks > 1 { "s" } else { "" })
-    } else {
-        format!("{} consecutive days", w.longest_streak)
-    };
+    let streak_unit_en = w.streak_unit_en.clone();
+    let streak_unit_vi = w.streak_unit_vi.clone();
 
     let total_slides = if w.peak_day.is_some() { 15 } else { 14 };
 
@@ -907,7 +971,10 @@ body.scroll-mode #toggle-all {{ display: none; }}
   letter-spacing: 0.15em; text-align: center;
   display: flex; flex-direction: column; align-items: center; gap: 0.4rem;
 }}
-.arch-flip-hint .flip-icon {{ font-size: 1.8rem; opacity: 0.4; }}
+.arch-flip-hint .flip-icon {{ display: flex; align-items: center; justify-content: center; opacity: 0.4; }}
+.share-btn svg, .replay-btn svg {{ display: inline-block; vertical-align: middle; }}
+.reaction-icon {{ display: inline-flex; align-items: center; vertical-align: middle; margin-right: 4px; }}
+.reaction-icon svg {{ vertical-align: middle; }}
 .arch-name {{
   font-size: clamp(2.2rem, 8vw, 4rem);
   font-weight: 700; color: var(--pink);
@@ -1024,7 +1091,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
     <div class="slide-label reveal-el" data-en="commits shipped in {year}" data-vi="commit đã ship trong {year}">commits shipped in {year}</div>
     <div class="slide-sub reveal-el">{first_date} → {last_date}{yoy}</div>
     <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
         commits = w.total_commits,
@@ -1048,7 +1115,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
       <div class="heatmap-grid">{heatmap}</div>
     </div>
     <div class="slide-sub reveal-el" data-en="{commits} contributions · {prs} pull requests" data-vi="{commits} contributions · {prs} pull requests">{commits} contributions · {prs} pull requests</div>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
         heatmap = w.heatmap_html,
@@ -1066,13 +1133,14 @@ body.scroll-mode #toggle-all {{ display: none; }}
     <div class="slide-eyebrow reveal-el" data-en="longest streak" data-vi="streak dài nhất">longest streak</div>
     <div class="slide-hero reveal-el" data-target="{streak}">{streak}</div>
     <div class="slide-label reveal-el" data-en="consecutive days of commits" data-vi="ngày liên tiếp có commit">consecutive days of commits</div>
-    <div class="slide-sub reveal-el">{streak_unit}</div>
+    <div class="slide-sub reveal-el" data-en="{streak_unit_en}" data-vi="{streak_unit_vi}">{streak_unit_en}</div>
     <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
         streak = w.longest_streak,
-        streak_unit = html_escape(&streak_unit),
+        streak_unit_en = html_escape(&streak_unit_en),
+        streak_unit_vi = html_escape(&streak_unit_vi),
         quote_en = QUOTE_STREAK_EN,
         quote_vi = QUOTE_STREAK_VI,
         year = w.year,
@@ -1086,7 +1154,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
     <div class="hero-lang reveal-el">{hero_lang}</div>
     <div class="lang-list reveal-el" style="margin-top:0.5rem">{lang_bars}</div>
     <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
         hero_lang = html_escape(&w.hero_lang),
@@ -1104,7 +1172,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
     <div class="slide-label reveal-el" data-en="hour-of-day — your peak: <span style='color:var(--pink)'>{peak_hour}</span>" data-vi="giờ trong ngày — đỉnh cao: <span style='color:var(--pink)'>{peak_hour}</span>">hour-of-day — your peak: <span style="color:var(--pink)">{peak_hour}</span></div>
     <div class="reveal-el">{hour_chart}</div>
     <div class="slide-sub reveal-el" data-en="derived from real commit timestamps" data-vi="từ timestamp thật của commit">derived from real commit timestamps</div>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
         peak_hour = html_escape(&w.peak_hour),
@@ -1118,7 +1186,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
     <div class="slide-eyebrow reveal-el" data-en="day-of-week" data-vi="thứ trong tuần">day-of-week</div>
     <div class="slide-label reveal-el" data-en="your most active day: <span style='color:var(--pink)'>{dow_top}</span>" data-vi="ngày hoạt động nhiều nhất: <span style='color:var(--pink)'>{dow_top}</span>">your most active day: <span style="color:var(--pink)">{dow_top}</span></div>
     <div class="reveal-el">{dow_chart}</div>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
         dow_top = html_escape(&w.dow_top),
@@ -1133,7 +1201,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
     <div class="slide-label reveal-el" style="margin-bottom:0.75rem" data-en="top repositories" data-vi="kho lưu trữ hàng đầu">top repositories</div>
     <div class="repo-list reveal-el">{repos}</div>
     <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
         repos = w.top_repos_html,
@@ -1161,7 +1229,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
         {tools}
       </div>
     </div>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
         sessions = w.session_count,
@@ -1181,38 +1249,43 @@ body.scroll-mode #toggle-all {{ display: none; }}
   <div class="slide-inner">
     <div class="slide-eyebrow reveal-el" data-en="put in perspective" data-vi="nhìn lại con số">put in perspective</div>
     <div class="slide-label reveal-el" style="margin-bottom:0.75rem" data-en="numbers that land" data-vi="số liệu đáng ngẫm">numbers that land</div>
-    <div class="reveal-el">{relatable}</div>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <div class="reveal-el" data-en-html="{relatable_en_attr}" data-vi-html="{relatable_vi_attr}" id="relatable-content">{relatable_en}</div>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
-        relatable = w.relatable_html,
+        relatable_en = w.relatable_html_en,
+        relatable_en_attr = html_escape(&w.relatable_html_en),
+        relatable_vi_attr = html_escape(&w.relatable_html_vi),
         year = w.year,
     ));
 
     // Slide 13 — Personality archetype (card-flip)
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-archetype" data-share="archetype: {arch}">
+<section class="slide" id="slide-archetype" data-share="archetype: {arch_en}">
   <div class="slide-inner">
     <div class="slide-eyebrow reveal-el" data-en="you are" data-vi="bạn là">you are</div>
     <div class="arch-flip-scene reveal-el" id="arch-scene">
       <div class="arch-flip-card">
         <div class="arch-flip-front">
           <div class="arch-flip-hint">
+            <span class="flip-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="16" height="13" rx="2"/><path d="M6 7V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-2"/></svg></span>
             <span data-en="TAP TO REVEAL" data-vi="NHẤN ĐỂ KHÁM PHÁ">TAP TO REVEAL</span>
           </div>
         </div>
         <div class="arch-flip-back">
-          <div class="arch-name">{arch}</div>
-          <div class="arch-desc">{desc}</div>
+          <div class="arch-name" data-en="{arch_en}" data-vi="{arch_vi}">{arch_en}</div>
+          <div class="arch-desc" data-en="{desc_en}" data-vi="{desc_vi}">{desc_en}</div>
           <div class="arch-badges">{badges}</div>
         </div>
       </div>
     </div>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
-        arch = html_escape(&w.archetype_name),
-        desc = html_escape(&w.archetype_desc),
+        arch_en = html_escape(&w.archetype_name),
+        arch_vi = html_escape(&w.archetype_name_vi),
+        desc_en = html_escape(&w.archetype_desc),
+        desc_vi = html_escape(&w.archetype_desc_vi),
         badges = w.archetype_badges,
     ));
 
@@ -1226,13 +1299,14 @@ body.scroll-mode #toggle-all {{ display: none; }}
     <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
     <div class="outro-line reveal-el">bruksama-wrapped · {year} · built with Rust</div>
     <div class="outro-line reveal-el">data: <a href="https://github.com/bruksama" target="_blank">github.com/bruksama</a> + ~/.claude/sessions</div>
-    <div class="outro-line reveal-el" style="margin-top:0.5rem;color:var(--dim);font-size:0.65rem">{footer_note}</div>
-    <button class="replay-btn reveal-el" id="replay-btn" data-en="↻ replay" data-vi="↻ xem lại">↻ replay</button>
-    <button class="share-btn" title="Copy to clipboard">⤴</button>
+    <div class="outro-line reveal-el" style="margin-top:0.5rem;color:var(--dim);font-size:0.65rem" data-en="{footer_note_en}" data-vi="{footer_note_vi}">{footer_note_en}</div>
+    <button class="replay-btn reveal-el" id="replay-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.51"/></svg> <span data-en="replay" data-vi="xem lại">replay</span></button>
+    <button class="share-btn" title="Copy to clipboard"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg></button>
   </div>
 </section>"#,
         year = w.year,
-        footer_note = html_escape(&w.footer_note),
+        footer_note_en = html_escape(&w.footer_note_en),
+        footer_note_vi = html_escape(&w.footer_note_vi),
         quote_en = QUOTE_CLOSING_EN,
         quote_vi = QUOTE_CLOSING_VI,
     ));
@@ -1240,7 +1314,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
     doc.push_str("\n</div>"); // #deck
     // ── PROGRESS INDICATOR ────────────────────────────────────────────────────
     doc.push_str(&format!(r#"
-<div id="toast">Copied!</div>
+<div id="toast" data-en="Copied!" data-vi="Đã sao chép!">Copied!</div>
 <div id="hm-tooltip"></div>
 <div id="progress">
   <div class="prog-dots" id="prog-dots"></div>
@@ -1394,21 +1468,26 @@ body.scroll-mode #toggle-all {{ display: none; }}
   // ── Guess-before-reveal ──────────────────────────────────────────────────
   var guessDone = false;
   var CORRECT_IDX = 2; // hook/reveal slide index (slide-opening=0, slide-guess=1, slide-hook=2)
-  var guessReactionMsgs = {{
-    en: {{ correct: '🎯 Nailed it!', low: '😯 Too modest!', high: '🚀 Bold guess!' }},
-    vi: {{ correct: '🎯 Chính xác!', low: '😯 Khiêm tốn quá!', high: '🚀 Dự đoán táo bạo!' }}
+  var REACTION_ICONS = {{
+    correct: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
+    low: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>',
+    high: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>'
   }};
+  var guessReactionMsgs = {{
+    en: {{ correct: 'Nailed it!', low: 'Too modest!', high: 'Bold guess!' }},
+    vi: {{ correct: 'Chính xác!', low: 'Khiêm tốn quá!', high: 'Dự đoán táo bạo!' }}
+  }};
+  function reactionHtml(key, lang) {{
+    var msgs = guessReactionMsgs[lang] || guessReactionMsgs.en;
+    return '<span class="reaction-icon">' + REACTION_ICONS[key] + '</span> ' + (msgs[key] || msgs.correct);
+  }}
   document.querySelectorAll('.guess-btn').forEach(function(btn) {{
     btn.addEventListener('click', function() {{
       if (guessDone) return;
       guessDone = true;
       var guess = btn.dataset.guess;
       var reaction = document.getElementById('guess-reaction');
-      var msgs = guessReactionMsgs[lang] || guessReactionMsgs.en;
-      var msg = msgs[guess] || msgs.correct;
-      reaction.dataset.en = guessReactionMsgs.en[guess] || guessReactionMsgs.en.correct;
-      reaction.dataset.vi = guessReactionMsgs.vi[guess] || guessReactionMsgs.vi.correct;
-      reaction.textContent = msg;
+      reaction.innerHTML = reactionHtml(guess, lang || 'en');
       reaction.style.display = 'block';
       document.querySelectorAll('.guess-btn').forEach(function(b) {{
         b.disabled = true;
@@ -1507,6 +1586,10 @@ body.scroll-mode #toggle-all {{ display: none; }}
       document.querySelectorAll('[data-en]').forEach(function(el) {{
         el.innerHTML = lang === 'vi' ? el.dataset.vi : el.dataset.en;
       }});
+      var rc = document.getElementById('relatable-content');
+      if (rc) {{ rc.innerHTML = lang === 'vi' ? rc.dataset.viHtml : rc.dataset.enHtml; }}
+      var toast = document.getElementById('toast');
+      if (toast) {{ toast.textContent = lang === 'vi' ? toast.dataset.vi : toast.dataset.en; }}
     }});
   }}
 
