@@ -17,6 +17,8 @@ pub struct GithubStats {
     pub longest_streak: u32,
     pub first_commit_date: String,
     pub last_commit_date: String,
+    /// (date "YYYY-MM-DD", contribution count) in calendar order, week-major.
+    pub contribution_days: Vec<(String, u8)>,
 }
 
 pub struct RepoStat {
@@ -99,6 +101,7 @@ struct CommitAuthor {
 
 struct CalendarData {
     weeks: Vec<[u8; 7]>,
+    days: Vec<(String, u8)>,
     total_commits: u32,
     total_prs: u32,
     day_of_week: [u32; 7],
@@ -219,6 +222,7 @@ pub fn fetch_stats(token: &str, year: u16) -> Result<GithubStats> {
         longest_streak,
         first_commit_date: cal.first_commit_date,
         last_commit_date: cal.last_commit_date,
+        contribution_days: cal.days,
     })
 }
 
@@ -254,6 +258,7 @@ fn fetch_contributions(client: &Client, token: &str, year: u16) -> Result<Calend
     let cc = user.contributions_collection;
 
     let mut weeks: Vec<[u8; 7]> = Vec::new();
+    let mut days: Vec<(String, u8)> = Vec::new();
     let mut day_of_week = [0u32; 7];
     let mut peak_day: Option<(String, u32)> = None;
     let mut first = String::from("–");
@@ -267,6 +272,7 @@ fn fetch_contributions(client: &Client, token: &str, year: u16) -> Result<Calend
                 row[wd] = day.contribution_count;
                 day_of_week[wd] += day.contribution_count as u32;
             }
+            days.push((day.date.clone(), day.contribution_count));
             if day.contribution_count > 0 {
                 if first == "–" {
                     first = day.date.clone();
@@ -285,6 +291,7 @@ fn fetch_contributions(client: &Client, token: &str, year: u16) -> Result<Calend
 
     Ok(CalendarData {
         weeks,
+        days,
         total_commits: cc.total_commit_contributions,
         total_prs: cc.total_pull_request_contributions,
         day_of_week,

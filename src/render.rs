@@ -1,6 +1,22 @@
 use crate::github::GithubStats;
 use crate::sessions::SessionStats;
 
+// ── Developer quotes per slide type ─────────────────────────────────────────
+const QUOTE_OPENING: &str =
+    r#""Talk is cheap. Show me the code." — Linus Torvalds"#;
+const QUOTE_COMMITS: &str =
+    r#""It compiled without errors, so I thought I was dreaming.""#;
+const QUOTE_STREAK: &str =
+    r#""In case of fire: git commit, git push, leave building.""#;
+const QUOTE_LANGUAGES: &str =
+    r#""Bad programmers worry about the code. Good programmers worry about data structures and their relationships." — Torvalds"#;
+const QUOTE_REPOS: &str =
+    r#"git commit -m "final-final-FINAL version""#;
+const QUOTE_AI: &str =
+    r#""Intelligence is the ability to avoid doing work, yet getting the work done." — Torvalds"#;
+const QUOTE_CLOSING: &str =
+    r#""Good software, like wine, takes time." — Joel Spolsky"#;
+
 pub struct Wrapped {
     pub year: u16,
     pub total_commits: u32,
@@ -28,6 +44,8 @@ pub struct Wrapped {
     pub archetype_badges: String,
     pub footer_note: String,
     pub yoy_line: String,
+    /// Commit options for the guess-before-reveal slide (low, correct, high)
+    pub guess_options: (u32, u32, u32),
 }
 
 pub fn render_html(github: &GithubStats, sessions: &SessionStats, year: u16) -> String {
@@ -36,12 +54,10 @@ pub fn render_html(github: &GithubStats, sessions: &SessionStats, year: u16) -> 
 }
 
 fn build_wrapped(github: &GithubStats, sessions: &SessionStats, year: u16) -> Wrapped {
-    // ── Relatable units ──
     let commits = github.total_commits;
     let sessions_count = sessions.total_sessions;
     let relatable_html = build_relatable(github, sessions);
 
-    // ── YoY line ──
     let yoy_line = if github.prev_year_commits > 0 && commits > 0 {
         let delta = (commits as i64 - github.prev_year_commits as i64) * 100
             / github.prev_year_commits as i64;
@@ -54,10 +70,8 @@ fn build_wrapped(github: &GithubStats, sessions: &SessionStats, year: u16) -> Wr
         String::new()
     };
 
-    // ── Personality archetype ──
     let (arch, desc, badges) = derive_archetype(github, sessions);
 
-    // ── Derived display values ──
     let hero_lang = github
         .language_breakdown
         .first()
@@ -86,6 +100,11 @@ fn build_wrapped(github: &GithubStats, sessions: &SessionStats, year: u16) -> Wr
         "commits via GitHub contributions API · may not include local-only work".to_owned()
     };
 
+    // Guess options: low = ~40% of real, correct = real, high = ~180%
+    let low_guess = if commits > 0 { (commits as f64 * 0.4).round() as u32 } else { 50 };
+    let high_guess = if commits > 0 { (commits as f64 * 1.8).round() as u32 } else { 500 };
+    let guess_options = (low_guess, commits, high_guess);
+
     Wrapped {
         year,
         total_commits: commits,
@@ -94,7 +113,7 @@ fn build_wrapped(github: &GithubStats, sessions: &SessionStats, year: u16) -> Wr
         last_commit_date: github.last_commit_date.clone(),
         longest_streak: github.longest_streak,
         peak_day: github.peak_day.clone(),
-        heatmap_html: render_heatmap(&github.contribution_weeks),
+        heatmap_html: render_heatmap(&github.contribution_weeks, &github.contribution_days),
         hour_chart_html,
         dow_chart_html,
         lang_bars_html: render_language_bars(&github.language_breakdown),
@@ -113,6 +132,7 @@ fn build_wrapped(github: &GithubStats, sessions: &SessionStats, year: u16) -> Wr
         archetype_badges: badges,
         footer_note,
         yoy_line,
+        guess_options,
     }
 }
 
@@ -135,7 +155,15 @@ fn build_relatable(github: &GithubStats, sessions: &SessionStats) -> String {
             ));
         }
     }
+    append_session_relatable(sessions, &mut items);
+    append_streak_relatable(github, &mut items);
 
+    if items.is_empty() {
+        items.push_str(&relatable_row("not enough data", "for relatable units"));
+    }
+    items
+}
+fn append_session_relatable(sessions: &SessionStats, items: &mut String) {
     let (d0, d1) = parse_dates(&sessions.date_range.0, &sessions.date_range.1);
     let span_days = days_between(&d0, &d1).unwrap_or(365).max(1) as f64;
     if sessions.total_sessions > 0 {
@@ -147,13 +175,14 @@ fn build_relatable(github: &GithubStats, sessions: &SessionStats) -> String {
     }
 
     if sessions.total_user_messages > 0 {
-        let approx = sessions.total_user_messages;
         items.push_str(&relatable_row(
             "you wrote",
-            &format!("~<em>{} messages</em> to your AI", approx),
+            &format!("~<em>{} messages</em> to your AI", sessions.total_user_messages),
         ));
     }
+}
 
+fn append_streak_relatable(github: &GithubStats, items: &mut String) {
     if github.longest_streak >= 7 {
         let weeks = github.longest_streak / 7;
         let pct = ((github.longest_streak as f64 / 365.0) * 100.0).round() as u32;
@@ -167,11 +196,6 @@ fn build_relatable(github: &GithubStats, sessions: &SessionStats) -> String {
             &format!("{} — <em>{}% of the year</em>", unit, pct),
         ));
     }
-
-    if items.is_empty() {
-        items.push_str(&relatable_row("not enough data", "for relatable units"));
-    }
-    items
 }
 
 fn relatable_row(left: &str, right: &str) -> String {
@@ -206,7 +230,6 @@ fn days_in_month(y: i32, m: u32) -> u32 {
 }
 
 fn days_between(a: &(i32, u32, u32), b: &(i32, u32, u32)) -> Option<u32> {
-    // day-of-year based, same-year assumption (sufficient for a wrapped year span)
     fn doy(y: i32, m: u32, d: u32) -> u32 {
         let mut n = d;
         for mm in 1..m {
@@ -220,7 +243,6 @@ fn days_between(a: &(i32, u32, u32), b: &(i32, u32, u32)) -> Option<u32> {
         None
     }
 }
-
 fn derive_archetype(
     github: &GithubStats,
     sessions: &SessionStats,
@@ -301,7 +323,6 @@ pub fn render_dow_chart(totals: &[u32; 7]) -> String {
     let names = ["S", "M", "T", "W", "T", "F", "S"];
     let full_names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     let max = totals.iter().copied().max().unwrap_or(1).max(1);
-    // Reorder Mon..Sun (Mon = index 1, ..., Sun = index 0)
     let order = [1, 2, 3, 4, 5, 6, 0];
     let mut html = String::new();
     html.push_str(r#"<div class="bars-chart dow-chart"><div class="bars">"#);
@@ -320,23 +341,21 @@ pub fn render_dow_chart(totals: &[u32; 7]) -> String {
     html.push_str("</div></div>");
     html
 }
-
-fn render_heatmap(weeks: &[[u8; 7]]) -> String {
+fn render_heatmap(weeks: &[[u8; 7]], days: &[(String, u8)]) -> String {
     let mut cells = String::new();
     if weeks.is_empty() {
         return cells;
     }
-    for week in weeks {
-        for (day_idx, &count) in week.iter().enumerate() {
-            let level = contribution_level(count);
-            let day_name = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day_idx];
-            cells.push_str(&format!(
-                r#"<div class="hm-cell hm-{level}" title="{day_name}: {count} contributions"></div>"#,
-                level = level,
-                day_name = day_name,
-                count = count,
-            ));
-        }
+    for (idx, (date, count)) in days.iter().enumerate() {
+        let count = *count;
+        let level = contribution_level(count);
+        cells.push_str(&format!(
+            r#"<div class="hm-cell hm-{level}" data-date="{date}" data-count="{count}" data-idx="{idx}"></div>"#,
+            level = level,
+            date = html_escape(date),
+            count = count,
+            idx = idx,
+        ));
     }
     cells
 }
@@ -375,13 +394,15 @@ fn render_language_bars(langs: &[(String, usize)]) -> String {
         let pct = (*bytes as f64 / total_bytes as f64 * 100.0).round() as u32;
         let color = colors[i % colors.len()];
         html.push_str(&format!(
-            r#"<div class="lang-row">
-  <div class="lang-name">{lang}</div>
-  <div class="lang-track"><div class="lang-fill" style="width:{pct}%;background:{color}"></div></div>
+            r#"<div class="lang-row" data-lang="{lang_esc}" data-pct="{pct}" data-bytes="{bytes}">
+  <div class="lang-name">{lang_esc}</div>
+  <div class="lang-track"><div class="lang-fill" style="width:0%;background:{color}" data-width="{pct}%"></div></div>
   <div class="lang-pct">{pct}%</div>
+  <div class="lang-detail" aria-hidden="true"></div>
 </div>"#,
-            lang = html_escape(lang),
+            lang_esc = html_escape(lang),
             pct = pct,
+            bytes = bytes,
             color = color,
         ));
     }
@@ -466,7 +487,6 @@ fn html_escape(s: &str) -> String {
 }
 
 fn format_date(d: &str) -> String {
-    // "2026-11-27" → "November 27, 2026"
     let months = ["January","February","March","April","May","June",
                   "July","August","September","October","November","December"];
     let parts: Vec<&str> = d.split('-').collect();
@@ -484,12 +504,13 @@ fn format_date(d: &str) -> String {
 fn render_document(w: &Wrapped) -> String {
     let peak_slide = if let Some((date, count)) = &w.peak_day {
         format!(
-            r#"<section class="slide" id="slide-peak">
+            r#"<section class="slide" id="slide-peak" data-share="Biggest day: {count} commits on {date}">
   <div class="slide-inner">
-    <div class="slide-eyebrow">your biggest day</div>
-    <div class="slide-hero" data-target="{count}">{count}</div>
-    <div class="slide-label">commits on {date_fmt}</div>
-    <div class="slide-sub">{date}</div>
+    <div class="slide-eyebrow reveal-el">your biggest day</div>
+    <div class="slide-hero reveal-el" data-target="{count}">{count}</div>
+    <div class="slide-label reveal-el">commits on {date_fmt}</div>
+    <div class="slide-sub reveal-el">{date}</div>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
             count = count,
@@ -507,14 +528,11 @@ fn render_document(w: &Wrapped) -> String {
         format!("{} consecutive days", w.longest_streak)
     };
 
-    // Count total slides for the indicator
-    // Slides: opening, hook, heatmap, peak (maybe), streak, languages,
-    //         hour-chart, dow-chart, top-repos, ai-sprint, relatable, archetype, outro
-    let total_slides = if w.peak_day.is_some() { 13 } else { 12 };
+    let total_slides = if w.peak_day.is_some() { 15 } else { 14 };
+
+    let (guess_low, guess_correct, guess_high) = w.guess_options;
 
     let mut doc = String::new();
-
-    // ── HEAD ──────────────────────────────────────────────────────────────────
     doc.push_str(&format!(r#"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -525,9 +543,9 @@ fn render_document(w: &Wrapped) -> String {
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
 :root {{
-  --bg:         #0d0d0d;
-  --bg-card:    #141414;
-  --border:     #2a2a2a;
+  --bg:         #0a0b0d;
+  --bg-card:    #101114;
+  --border:     #22242a;
   --text:       #e8e8e8;
   --dim:        #666666;
   --pink:       #f4a7b9;
@@ -536,13 +554,14 @@ fn render_document(w: &Wrapped) -> String {
   --matcha-dim: #6a9162;
   --matcha-hi:  #d4edcc;
   --font: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
-  --slide-dur:  400ms;
+  --slide-dur:  380ms;
 }}
 *, *::before, *::after {{ box-sizing: border-box; margin: 0; padding: 0; }}
 body {{
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
+  letter-spacing: 0.3px;
   overflow: hidden;
   height: 100dvh;
   user-select: none;
@@ -560,19 +579,20 @@ body {{
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transform: translateY(40px);
+  transform: translateY(40px) scale(0.98);
   pointer-events: none;
-  transition: opacity var(--slide-dur) ease, transform var(--slide-dur) ease;
+  transition: opacity var(--slide-dur) cubic-bezier(.22,1,.36,1),
+              transform var(--slide-dur) cubic-bezier(.22,1,.36,1);
   overflow: hidden;
 }}
 .slide.active {{
   opacity: 1;
-  transform: translateY(0);
+  transform: translateY(0) scale(1);
   pointer-events: auto;
 }}
 .slide.exit-up {{
   opacity: 0;
-  transform: translateY(-40px);
+  transform: translateY(-40px) scale(0.98);
 }}
 .slide-inner {{
   max-width: 820px;
@@ -582,6 +602,18 @@ body {{
   flex-direction: column;
   gap: 0.75rem;
 }}
+/* ── STAGGERED REVEALS ──────────────────────────── */
+.reveal-el {{
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.38s ease, transform 0.38s cubic-bezier(.22,1,.36,1);
+}}
+.slide.active .reveal-el:nth-child(1) {{ transition-delay: 0.05s; opacity: 1; transform: none; }}
+.slide.active .reveal-el:nth-child(2) {{ transition-delay: 0.14s; opacity: 1; transform: none; }}
+.slide.active .reveal-el:nth-child(3) {{ transition-delay: 0.23s; opacity: 1; transform: none; }}
+.slide.active .reveal-el:nth-child(4) {{ transition-delay: 0.32s; opacity: 1; transform: none; }}
+.slide.active .reveal-el:nth-child(5) {{ transition-delay: 0.41s; opacity: 1; transform: none; }}
+.slide.active .reveal-el:nth-child(6) {{ transition-delay: 0.50s; opacity: 1; transform: none; }}
 /* ── TYPE SCALE ──────────────────────────────────── */
 .slide-eyebrow {{
   color: var(--dim);
@@ -597,7 +629,7 @@ body {{
   letter-spacing: -0.02em;
 }}
 .slide-hero {{
-  font-size: clamp(3rem, 12vw, 6rem);
+  font-size: clamp(3rem, 14vw, 6.5rem);
   font-weight: 700;
   color: var(--pink);
   line-height: 1;
@@ -613,6 +645,14 @@ body {{
   font-size: 0.82rem;
   line-height: 1.6;
 }}
+.slide-quote {{
+  color: var(--dim);
+  font-size: 0.72rem;
+  font-style: italic;
+  line-height: 1.6;
+  margin-top: 0.5rem;
+  opacity: 0.75;
+}}
 /* ── PROGRESS ────────────────────────────────────── */
 #progress {{
   position: fixed;
@@ -624,21 +664,14 @@ body {{
   gap: 0.5rem;
   z-index: 100;
 }}
-.prog-dots {{
-  display: flex;
-  gap: 5px;
-}}
+.prog-dots {{ display: flex; gap: 5px; }}
 .prog-dot {{
-  width: 6px;
-  height: 6px;
+  width: 6px; height: 6px;
   border-radius: 50%;
   background: var(--border);
   transition: background 0.2s, transform 0.2s;
 }}
-.prog-dot.on {{
-  background: var(--pink);
-  transform: scale(1.3);
-}}
+.prog-dot.on {{ background: var(--pink); transform: scale(1.3); }}
 .prog-label {{
   color: var(--dim);
   font-size: 0.65rem;
@@ -648,126 +681,141 @@ body {{
 }}
 /* ── VIEW-ALL BUTTON ─────────────────────────────── */
 #toggle-all {{
-  position: fixed;
-  top: 1rem;
-  right: 1rem;
+  position: fixed; top: 1rem; right: 1rem;
   background: transparent;
   border: 1px solid var(--border);
   color: var(--dim);
   font-family: var(--font);
-  font-size: 0.65rem;
-  letter-spacing: 0.08em;
-  padding: 4px 10px;
-  cursor: pointer;
-  border-radius: 3px;
+  font-size: 0.65rem; letter-spacing: 0.08em;
+  padding: 4px 10px; cursor: pointer; border-radius: 3px;
   z-index: 100;
   transition: border-color 0.15s, color 0.15s;
 }}
 #toggle-all:hover {{ border-color: var(--pink-dim); color: var(--pink); }}
 /* ── SCROLL MODE ─────────────────────────────────── */
-body.scroll-mode {{
-  overflow: auto;
-  height: auto;
-}}
+body.scroll-mode {{ overflow: auto; height: auto; }}
 body.scroll-mode .slide {{
-  position: relative;
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-  min-height: 100dvh;
+  position: relative; opacity: 1; transform: none;
+  pointer-events: auto; min-height: 100dvh;
   border-bottom: 1px solid var(--border);
 }}
 body.scroll-mode #progress,
 body.scroll-mode #toggle-all {{ display: none; }}
+/* ── SHARE BUTTON ────────────────────────────────── */
+.share-btn {{
+  position: absolute; bottom: 1.2rem; right: 1.2rem;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--dim);
+  font-size: 0.75rem;
+  width: 28px; height: 28px; border-radius: 50%;
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+  transition: border-color 0.15s, color 0.15s;
+  z-index: 10;
+}}
+.share-btn:hover {{ border-color: var(--pink-dim); color: var(--pink); }}
+/* ── TOAST ───────────────────────────────────────── */
+#toast {{
+  position: fixed; bottom: 4rem; left: 50%;
+  transform: translateX(-50%) translateY(8px);
+  background: var(--bg-card); border: 1px solid var(--border);
+  color: var(--matcha); font-size: 0.72rem; padding: 6px 14px;
+  border-radius: 4px; opacity: 0;
+  transition: opacity 0.2s, transform 0.2s;
+  pointer-events: none; z-index: 200;
+}}
+#toast.show {{ opacity: 1; transform: translateX(-50%) translateY(0); }}
+/* ── KEYBOARD HINT ───────────────────────────────── */
+.keyboard-hint {{
+  color: var(--dim); font-size: 0.6rem; letter-spacing: 0.1em;
+  margin-top: 1.5rem; opacity: 0.5;
+}}
 /* ── HEATMAP ─────────────────────────────────────── */
-.heatmap-scroll {{ overflow-x: auto; }}
+.heatmap-scroll {{ overflow-x: auto; position: relative; }}
 .heatmap-grid {{
   display: grid;
   grid-template-columns: repeat(53, 1fr);
   grid-template-rows: repeat(7, 1fr);
   grid-auto-flow: column;
-  gap: 2px;
-  min-width: 540px;
+  gap: 2px; min-width: 540px;
 }}
 .hm-cell {{
-  width: 100%;
-  aspect-ratio: 1;
-  border-radius: 2px;
+  width: 100%; aspect-ratio: 1; border-radius: 2px;
+  opacity: 0;
+  transition: transform 0.1s ease;
+  cursor: pointer;
 }}
+.hm-cell:hover {{ transform: scale(1.4); z-index: 2; position: relative; }}
 .hm-0 {{ background: #1a1a1a; }}
 .hm-1 {{ background: var(--matcha-hi); }}
 .hm-2 {{ background: var(--matcha); }}
 .hm-3 {{ background: var(--matcha-dim); }}
 .hm-4 {{ background: #3a7a30; }}
+/* Custom heatmap tooltip */
+#hm-tooltip {{
+  position: fixed; pointer-events: none;
+  background: var(--bg-card); border: 1px solid var(--border);
+  padding: 5px 10px; border-radius: 4px;
+  font-size: 0.7rem; color: var(--text);
+  z-index: 300; opacity: 0; transition: opacity 0.1s;
+  white-space: nowrap;
+}}
+#hm-tooltip.visible {{ opacity: 1; }}
 /* ── BAR CHARTS ──────────────────────────────────── */
 .bars-chart {{ width: 100%; }}
 .bars {{
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
-  height: 120px;
-  padding-top: 8px;
+  display: flex; align-items: flex-end; gap: 3px;
+  height: 120px; padding-top: 8px;
 }}
 .bar-wrap {{
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  height: 100%;
-  gap: 0;
+  flex: 1; display: flex; flex-direction: column;
+  align-items: center; height: 100%; gap: 0;
 }}
-.bar-col {{
-  flex: 1;
-  width: 100%;
-  display: flex;
-  align-items: flex-end;
-}}
+.bar-col {{ flex: 1; width: 100%; display: flex; align-items: flex-end; }}
 .bar {{
-  width: 100%;
-  background: var(--matcha-dim);
-  border-radius: 2px 2px 0 0;
-  min-height: 2px;
-  transition: height 0.6s ease;
+  width: 100%; background: var(--matcha-dim);
+  border-radius: 2px 2px 0 0; min-height: 2px;
+  transition: height 0.7s cubic-bezier(.22,1,.36,1);
 }}
 .bar.peak {{ background: var(--pink); }}
 .bar-label {{
-  color: var(--dim);
-  font-size: 0.55rem;
-  margin-top: 3px;
-  line-height: 1;
-  text-align: center;
+  color: var(--dim); font-size: 0.55rem; margin-top: 3px;
+  line-height: 1; text-align: center;
 }}
 /* ── LANGUAGE BARS ───────────────────────────────── */
 .lang-list {{ display: flex; flex-direction: column; gap: 0.5rem; }}
 .lang-row {{
   display: grid;
   grid-template-columns: 100px 1fr 48px;
-  align-items: center;
-  gap: 0.6rem;
+  align-items: center; gap: 0.6rem;
+  cursor: pointer;
+  transition: opacity 0.15s;
 }}
+.lang-row:hover {{ opacity: 0.85; }}
 .lang-name {{ color: var(--dim); font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
 .lang-track {{ background: #1a1a1a; border-radius: 2px; height: 8px; overflow: hidden; }}
-.lang-fill {{ height: 100%; border-radius: 2px; transition: width 1s ease; }}
+.lang-fill {{ height: 100%; border-radius: 2px; width: 0%; transition: width 0.9s cubic-bezier(.22,1,.36,1); }}
 .lang-pct {{ color: var(--dim); font-size: 0.7rem; text-align: right; }}
+.lang-detail {{
+  grid-column: 1 / -1;
+  display: none; overflow: hidden;
+  color: var(--matcha); font-size: 0.68rem; padding: 4px 0 2px 100px;
+  line-height: 1.6;
+}}
+.lang-row.expanded .lang-detail {{ display: block; }}
+.lang-row.expanded .lang-name {{ color: var(--pink); }}
 .hero-lang {{
   font-size: clamp(2rem, 10vw, 5rem);
-  font-weight: 700;
-  color: var(--matcha);
-  line-height: 1;
-  letter-spacing: -0.02em;
-  margin-bottom: 0.25rem;
+  font-weight: 700; color: var(--matcha); line-height: 1;
+  letter-spacing: -0.02em; margin-bottom: 0.25rem;
 }}
 /* ── REPO CARDS ──────────────────────────────────── */
 .repo-list {{ display: flex; flex-direction: column; gap: 0.6rem; }}
 .repo-card {{
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.75rem 1rem;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 0.75rem;
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: 6px; padding: 0.75rem 1rem;
+  display: grid; grid-template-columns: 1fr auto;
+  align-items: center; gap: 0.75rem;
 }}
 .repo-name {{ color: var(--text); font-weight: 700; font-size: 0.85rem; }}
 .repo-desc {{ color: var(--dim); font-size: 0.7rem; margin-top: 0.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
@@ -792,85 +840,157 @@ body.scroll-mode #toggle-all {{ display: none; }}
 .rel-left {{ color: var(--pink); font-weight: 700; font-size: 0.9rem; }}
 .rel-right {{ color: var(--text); font-size: 0.82rem; }}
 .rel-right em {{ color: var(--matcha); font-style: normal; }}
-/* ── ARCHETYPE ───────────────────────────────────── */
+/* ── ARCHETYPE CARD-FLIP ─────────────────────────── */
+.arch-flip-scene {{
+  perspective: 900px;
+  width: 100%;
+  min-height: 160px;
+  cursor: pointer;
+}}
+.arch-flip-card {{
+  width: 100%; min-height: 160px;
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.65s cubic-bezier(.22,1,.36,1);
+}}
+.arch-flip-scene.flipped .arch-flip-card {{
+  transform: rotateY(180deg);
+}}
+.arch-flip-front,
+.arch-flip-back {{
+  position: absolute; inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  display: flex; flex-direction: column;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 8px; padding: 1.25rem;
+  background: var(--bg-card);
+}}
+.arch-flip-back {{ transform: rotateY(180deg); }}
+.arch-flip-hint {{
+  color: var(--dim); font-size: 0.75rem;
+  letter-spacing: 0.15em; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 0.4rem;
+}}
+.arch-flip-hint .flip-icon {{ font-size: 1.8rem; opacity: 0.4; }}
 .arch-name {{
   font-size: clamp(2.2rem, 8vw, 4rem);
-  font-weight: 700;
-  color: var(--pink);
-  letter-spacing: -0.02em;
-  line-height: 1.05;
+  font-weight: 700; color: var(--pink);
+  letter-spacing: -0.02em; line-height: 1.05;
 }}
 .arch-desc {{ color: var(--dim); font-size: 0.85rem; max-width: 480px; line-height: 1.6; margin-top: 0.25rem; }}
 .arch-badges {{ display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }}
 .arch-badge {{
-  background: #1f0f14;
-  border: 1px solid var(--pink-dim);
-  border-radius: 4px;
-  padding: 4px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+  background: #1f0f14; border: 1px solid var(--pink-dim);
+  border-radius: 4px; padding: 4px 10px;
+  display: flex; flex-direction: column; gap: 1px;
 }}
 .badge-name {{ color: var(--pink); font-size: 0.65rem; letter-spacing: 0.1em; }}
 .badge-reason {{ color: var(--dim); font-size: 0.6rem; }}
 /* ── YOY ─────────────────────────────────────────── */
 .yoy-line {{ color: var(--matcha); font-size: 0.85rem; margin-top: 0.25rem; }}
 /* ── OPENING SLIDE ───────────────────────────────── */
-#slide-opening .title-wrap {{
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}}
+#slide-opening .title-wrap {{ display: flex; flex-direction: column; gap: 0.4rem; }}
 .opening-eyebrow {{ color: var(--dim); font-size: 0.75rem; letter-spacing: 0.2em; text-transform: uppercase; }}
 .opening-title {{
   font-size: clamp(2rem, 9vw, 5rem);
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1;
+  font-weight: 700; letter-spacing: -0.03em; line-height: 1;
 }}
 .opening-title .w1 {{ color: var(--pink); }}
 .opening-title .w2 {{ color: var(--dim); }}
 .opening-hint {{ color: var(--dim); font-size: 0.65rem; letter-spacing: 0.12em; margin-top: 1.5rem; animation: blink 1.5s step-end infinite; }}
 @keyframes blink {{ 50% {{ opacity: 0; }} }}
-/* ── OUTRO ───────────────────────────────────────── */
+/* ── GUESS SLIDE ─────────────────────────────────── */
+.guess-options {{ display: flex; gap: 1rem; margin-top: 1rem; flex-wrap: wrap; }}
+.guess-btn {{
+  flex: 1; min-width: 80px;
+  background: var(--bg-card); border: 1px solid var(--border);
+  color: var(--text); font-family: var(--font);
+  font-size: 1.1rem; font-weight: 700;
+  padding: 0.75rem 1rem; border-radius: 6px;
+  cursor: pointer; transition: border-color 0.15s, color 0.15s, transform 0.1s;
+}}
+.guess-btn:hover {{ border-color: var(--pink-dim); color: var(--pink); transform: scale(1.03); }}
+.guess-btn:active {{ transform: scale(0.97); }}
+.guess-reaction {{
+  margin-top: 0.75rem;
+  color: var(--matcha); font-size: 1rem; font-weight: 700;
+  min-height: 1.4em;
+  display: none;
+}}
+/* ── OUTRO / REPLAY ──────────────────────────────── */
 .outro-line {{ color: var(--dim); font-size: 0.75rem; line-height: 1.9; }}
 .outro-line a {{ color: var(--pink); text-decoration: none; }}
+.replay-btn {{
+  margin-top: 1.5rem;
+  background: transparent; border: 1px solid var(--pink-dim);
+  color: var(--pink); font-family: var(--font);
+  font-size: 0.8rem; letter-spacing: 0.1em;
+  padding: 8px 20px; border-radius: 4px;
+  cursor: pointer; transition: background 0.15s;
+}}
+.replay-btn:hover {{ background: #1f0f14; }}
 /* ── RESPONSIVE ──────────────────────────────────── */
 @media (max-width: 500px) {{
   .sprint-cols {{ grid-template-columns: 1fr; gap: 1rem; }}
   .lang-row {{ grid-template-columns: 80px 1fr 40px; }}
+  .guess-options {{ flex-direction: column; }}
 }}
 </style>
 </head>
 <body>
 "#, year = w.year));
-
     // ── DECK ──────────────────────────────────────────────────────────────────
     doc.push_str(r#"<div id="deck">"#);
 
     // Slide 1 — Opening
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-opening">
+<section class="slide" id="slide-opening" data-share="bruksama wrapped {year}">
   <div class="slide-inner">
     <div class="title-wrap">
-      <div class="opening-eyebrow">year in review</div>
-      <div class="opening-title">
+      <div class="opening-eyebrow reveal-el">year in review</div>
+      <div class="opening-title reveal-el">
         <span class="w1">BRUKSAMA</span><br>
         <span class="w2">WRAPPED</span>&nbsp;<span class="w1">{year}</span>
       </div>
-      <div class="opening-hint">scroll or press space to begin →</div>
+      <div class="slide-quote reveal-el">{quote}</div>
+      <div class="opening-hint reveal-el">scroll or press space to begin →</div>
+      <div class="keyboard-hint reveal-el">← → space</div>
     </div>
   </div>
-</section>"#, year = w.year));
+</section>"#, year = w.year, quote = QUOTE_OPENING));
 
-    // Slide 2 — Hook number
+    // Slide 2 — Guess-before-reveal
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-hook">
+<section class="slide" id="slide-guess" data-share="How many commits in {year}? Take a guess">
   <div class="slide-inner">
-    <div class="slide-eyebrow">your year in code</div>
-    <div class="slide-hero" data-target="{commits}">{commits}</div>
-    <div class="slide-label">commits shipped in {year}</div>
-    <div class="slide-sub">{first_date} → {last_date}{yoy}</div>
+    <div class="slide-eyebrow reveal-el">quick quiz</div>
+    <div class="slide-label reveal-el" style="font-size:1.5rem;color:var(--text)">How many commits did you ship in {year}?</div>
+    <div class="guess-options reveal-el">
+      <button class="guess-btn" data-guess="low">{low}</button>
+      <button class="guess-btn" data-guess="correct">{correct}</button>
+      <button class="guess-btn" data-guess="high">{high}</button>
+    </div>
+    <div class="guess-reaction" id="guess-reaction"></div>
+  </div>
+</section>"#,
+        year = w.year,
+        low = guess_low,
+        correct = guess_correct,
+        high = guess_high,
+    ));
+
+    // Slide 3 — Hook number (reveal)
+    doc.push_str(&format!(r#"
+<section class="slide" id="slide-hook" data-share="{commits} commits shipped in {year}">
+  <div class="slide-inner">
+    <div class="slide-eyebrow reveal-el">your year in code</div>
+    <div class="slide-hero reveal-el" data-target="{commits}">{commits}</div>
+    <div class="slide-label reveal-el">commits shipped in {year}</div>
+    <div class="slide-sub reveal-el">{first_date} → {last_date}{yoy}</div>
+    <div class="slide-quote reveal-el">{quote}</div>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         commits = w.total_commits,
@@ -880,18 +1000,20 @@ body.scroll-mode #toggle-all {{ display: none; }}
         yoy = if w.yoy_line.is_empty() { String::new() } else {
             format!(" · <span style='color:var(--matcha)'>{}</span>", html_escape(&w.yoy_line))
         },
+        quote = QUOTE_COMMITS,
     ));
 
-    // Slide 3 — Heatmap
+    // Slide 4 — Heatmap
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-heatmap">
+<section class="slide" id="slide-heatmap" data-share="{commits} contributions across 52 weeks — {prs} PRs">
   <div class="slide-inner">
-    <div class="slide-eyebrow">52 weeks</div>
-    <div class="slide-label" style="margin-bottom:0.75rem">contribution heatmap</div>
-    <div class="heatmap-scroll">
+    <div class="slide-eyebrow reveal-el">52 weeks</div>
+    <div class="slide-label reveal-el" style="margin-bottom:0.75rem">contribution heatmap</div>
+    <div class="heatmap-scroll reveal-el">
       <div class="heatmap-grid">{heatmap}</div>
     </div>
-    <div class="slide-sub">{commits} contributions · {prs} pull requests</div>
+    <div class="slide-sub reveal-el">{commits} contributions · {prs} pull requests</div>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         heatmap = w.heatmap_html,
@@ -899,84 +1021,99 @@ body.scroll-mode #toggle-all {{ display: none; }}
         prs = w.total_prs,
     ));
 
-    // Slide 4 — Peak day (conditional)
+    // Slide 5 — Peak day (conditional)
     doc.push_str(&peak_slide);
 
-    // Slide 5 — Streak
+    // Slide 6 — Streak
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-streak">
+<section class="slide" id="slide-streak" data-share="{streak}-day commit streak in {year}">
   <div class="slide-inner">
-    <div class="slide-eyebrow">longest streak</div>
-    <div class="slide-hero" data-target="{streak}">{streak}</div>
-    <div class="slide-label">consecutive days of commits</div>
-    <div class="slide-sub">{streak_unit}</div>
+    <div class="slide-eyebrow reveal-el">longest streak</div>
+    <div class="slide-hero reveal-el" data-target="{streak}">{streak}</div>
+    <div class="slide-label reveal-el">consecutive days of commits</div>
+    <div class="slide-sub reveal-el">{streak_unit}</div>
+    <div class="slide-quote reveal-el">{quote}</div>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         streak = w.longest_streak,
         streak_unit = html_escape(&streak_unit),
+        quote = QUOTE_STREAK,
+        year = w.year,
     ));
 
-    // Slide 6 — Languages
+    // Slide 7 — Languages
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-languages">
+<section class="slide" id="slide-languages" data-share="top language {year}: {hero_lang}">
   <div class="slide-inner">
-    <div class="slide-eyebrow">your languages</div>
-    <div class="hero-lang">{hero_lang}</div>
-    <div class="lang-list" style="margin-top:0.5rem">{lang_bars}</div>
+    <div class="slide-eyebrow reveal-el">your languages</div>
+    <div class="hero-lang reveal-el">{hero_lang}</div>
+    <div class="lang-list reveal-el" style="margin-top:0.5rem">{lang_bars}</div>
+    <div class="slide-quote reveal-el">{quote}</div>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         hero_lang = html_escape(&w.hero_lang),
         lang_bars = w.lang_bars_html,
+        quote = QUOTE_LANGUAGES,
+        year = w.year,
     ));
 
-    // Slide 7 — Hour of day
+    // Slide 8 — Hour of day
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-hours">
+<section class="slide" id="slide-hours" data-share="peak coding hour: {peak_hour}">
   <div class="slide-inner">
-    <div class="slide-eyebrow">when you code</div>
-    <div class="slide-label">hour-of-day — your peak: <span style="color:var(--pink)">{peak_hour}</span></div>
-    {hour_chart}
-    <div class="slide-sub">derived from real commit timestamps</div>
+    <div class="slide-eyebrow reveal-el">when you code</div>
+    <div class="slide-label reveal-el">hour-of-day — your peak: <span style="color:var(--pink)">{peak_hour}</span></div>
+    <div class="reveal-el">{hour_chart}</div>
+    <div class="slide-sub reveal-el">derived from real commit timestamps</div>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         peak_hour = html_escape(&w.peak_hour),
         hour_chart = w.hour_chart_html,
     ));
 
-    // Slide 8 — Day of week
+    // Slide 9 — Day of week
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-dow">
+<section class="slide" id="slide-dow" data-share="most active day: {dow_top}">
   <div class="slide-inner">
-    <div class="slide-eyebrow">day-of-week</div>
-    <div class="slide-label">your most active day: <span style="color:var(--pink)">{dow_top}</span></div>
-    {dow_chart}
+    <div class="slide-eyebrow reveal-el">day-of-week</div>
+    <div class="slide-label reveal-el">your most active day: <span style="color:var(--pink)">{dow_top}</span></div>
+    <div class="reveal-el">{dow_chart}</div>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         dow_top = html_escape(&w.dow_top),
         dow_chart = w.dow_chart_html,
     ));
 
-    // Slide 9 — Top repos
+    // Slide 10 — Top repos
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-repos">
+<section class="slide" id="slide-repos" data-share="main stage {year}: top repositories">
   <div class="slide-inner">
-    <div class="slide-eyebrow">your main stage</div>
-    <div class="slide-label" style="margin-bottom:0.75rem">top repositories</div>
-    <div class="repo-list">{repos}</div>
+    <div class="slide-eyebrow reveal-el">your main stage</div>
+    <div class="slide-label reveal-el" style="margin-bottom:0.75rem">top repositories</div>
+    <div class="repo-list reveal-el">{repos}</div>
+    <div class="slide-quote reveal-el">{quote}</div>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         repos = w.top_repos_html,
+        quote = QUOTE_REPOS,
+        year = w.year,
     ));
 
-    // Slide 10 — AI sprint
+    // Slide 11 — AI sprint
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-ai">
+<section class="slide" id="slide-ai" data-share="{sessions} AI sessions · {msgs} messages in {year}">
   <div class="slide-inner">
-    <div class="slide-eyebrow">AI sprint</div>
-    <div class="slide-hero" data-target="{sessions}">{sessions}</div>
-    <div class="slide-label">Claude sessions · <span style="color:var(--matcha)">{msgs} messages</span></div>
-    <div class="slide-sub">busiest day: {busiest_day} ({busiest_count} sessions)</div>
-    <div class="sprint-cols">
+    <div class="slide-eyebrow reveal-el">AI sprint</div>
+    <div class="slide-hero reveal-el" data-target="{sessions}">{sessions}</div>
+    <div class="slide-label reveal-el">Claude sessions · <span style="color:var(--matcha)">{msgs} messages</span></div>
+    <div class="slide-sub reveal-el">busiest day: {busiest_day} ({busiest_count} sessions)</div>
+    <div class="slide-quote reveal-el">{quote}</div>
+    <div class="sprint-cols reveal-el">
       <div>
         <div class="sprint-col-title">top projects</div>
         {sprint}
@@ -986,6 +1123,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
         {tools}
       </div>
     </div>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         sessions = w.session_count,
@@ -994,28 +1132,45 @@ body.scroll-mode #toggle-all {{ display: none; }}
         busiest_count = w.busiest_day.1,
         sprint = w.ai_sprint_html,
         tools = w.top_tools_html,
+        quote = QUOTE_AI,
+        year = w.year,
     ));
 
-    // Slide 11 — Relatable units
+    // Slide 12 — Relatable units
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-relatable">
+<section class="slide" id="slide-relatable" data-share="bruksama in perspective — {year} by the numbers">
   <div class="slide-inner">
-    <div class="slide-eyebrow">put in perspective</div>
-    <div class="slide-label" style="margin-bottom:0.75rem">numbers that land</div>
-    {relatable}
+    <div class="slide-eyebrow reveal-el">put in perspective</div>
+    <div class="slide-label reveal-el" style="margin-bottom:0.75rem">numbers that land</div>
+    <div class="reveal-el">{relatable}</div>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         relatable = w.relatable_html,
+        year = w.year,
     ));
 
-    // Slide 12 — Personality archetype
+    // Slide 13 — Personality archetype (card-flip)
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-archetype">
+<section class="slide" id="slide-archetype" data-share="archetype: {arch}">
   <div class="slide-inner">
-    <div class="slide-eyebrow">you are</div>
-    <div class="arch-name">{arch}</div>
-    <div class="arch-desc">{desc}</div>
-    <div class="arch-badges">{badges}</div>
+    <div class="slide-eyebrow reveal-el">you are</div>
+    <div class="arch-flip-scene reveal-el" id="arch-scene">
+      <div class="arch-flip-card">
+        <div class="arch-flip-front">
+          <div class="arch-flip-hint">
+            <span class="flip-icon">▚</span>
+            <span>TAP TO REVEAL</span>
+          </div>
+        </div>
+        <div class="arch-flip-back">
+          <div class="arch-name">{arch}</div>
+          <div class="arch-desc">{desc}</div>
+          <div class="arch-badges">{badges}</div>
+        </div>
+      </div>
+    </div>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         arch = html_escape(&w.archetype_name),
@@ -1023,26 +1178,31 @@ body.scroll-mode #toggle-all {{ display: none; }}
         badges = w.archetype_badges,
     ));
 
-    // Slide 13 — Outro
+    // Slide 14/15 — Outro
     doc.push_str(&format!(r#"
-<section class="slide" id="slide-outro">
+<section class="slide" id="slide-outro" data-share="that's a wrap — bruksama wrapped {year}">
   <div class="slide-inner">
-    <div class="opening-title" style="margin-bottom:1.5rem">
+    <div class="opening-title reveal-el" style="margin-bottom:1.5rem">
       <span class="w1">that's a</span><br><span class="w2">wrap.</span>
     </div>
-    <div class="outro-line">bruksama-wrapped · {year} · built with Rust</div>
-    <div class="outro-line">data: <a href="https://github.com/bruksama" target="_blank">github.com/bruksama</a> + ~/.claude/sessions</div>
-    <div class="outro-line" style="margin-top:0.5rem;color:var(--dim);font-size:0.65rem">{footer_note}</div>
+    <div class="slide-quote reveal-el">{quote}</div>
+    <div class="outro-line reveal-el">bruksama-wrapped · {year} · built with Rust</div>
+    <div class="outro-line reveal-el">data: <a href="https://github.com/bruksama" target="_blank">github.com/bruksama</a> + ~/.claude/sessions</div>
+    <div class="outro-line reveal-el" style="margin-top:0.5rem;color:var(--dim);font-size:0.65rem">{footer_note}</div>
+    <button class="replay-btn reveal-el" id="replay-btn">↻ replay</button>
+    <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         year = w.year,
         footer_note = html_escape(&w.footer_note),
+        quote = QUOTE_CLOSING,
     ));
 
     doc.push_str("\n</div>"); // #deck
-
     // ── PROGRESS INDICATOR ────────────────────────────────────────────────────
     doc.push_str(&format!(r#"
+<div id="toast">Copied!</div>
+<div id="hm-tooltip"></div>
 <div id="progress">
   <div class="prog-dots" id="prog-dots"></div>
   <span class="prog-label" id="prog-label">1 / {total}</span>
@@ -1050,7 +1210,6 @@ body.scroll-mode #toggle-all {{ display: none; }}
 <button id="toggle-all" title="Toggle scroll mode">view all</button>"#,
         total = total_slides,
     ));
-
     // ── SCRIPT ────────────────────────────────────────────────────────────────
     doc.push_str(&format!(r#"
 <script>
@@ -1061,6 +1220,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
   var dots = document.getElementById('prog-dots');
   var label = document.getElementById('prog-label');
   var current = 0;
+  var locked = false;
 
   // Build progress dots
   slides.forEach(function(_, i) {{
@@ -1069,40 +1229,66 @@ body.scroll-mode #toggle-all {{ display: none; }}
     dots.appendChild(d);
   }});
 
+  function triggerSlideAnimations(idx) {{
+    var slide = slides[idx];
+    // Heatmap stagger
+    if (slide.id === 'slide-heatmap') {{
+      var cells = slide.querySelectorAll('.hm-cell');
+      cells.forEach(function(cell, i) {{
+        setTimeout(function() {{
+          cell.style.opacity = '1';
+        }}, 30 + i * 7);
+      }});
+    }}
+    // Language bar fills (spring-ish via CSS transition, trigger by setting width)
+    if (slide.id === 'slide-languages') {{
+      var fills = slide.querySelectorAll('.lang-fill');
+      fills.forEach(function(fill, i) {{
+        setTimeout(function() {{
+          fill.style.width = fill.dataset.width || '0%';
+        }}, 80 + i * 110);
+      }});
+    }}
+    // Count-up with pop
+    var hero = slide.querySelector('[data-target]');
+    if (hero) animateCounter(hero);
+  }}
+
   function goTo(idx) {{
     if (idx < 0 || idx >= slides.length) return;
-    slides[current].classList.remove('active');
-    slides[current].classList.add('exit-up');
+    if (locked) return;
+    locked = true;
     var from = current;
+    slides[from].classList.remove('active');
+    slides[from].classList.add('exit-up');
+    // Reset reveal-el states in outgoing slide for a fresh re-entry
+    slides[from].querySelectorAll('.reveal-el').forEach(function(el) {{
+      el.style.opacity = '';
+      el.style.transform = '';
+    }});
     current = idx;
     slides[current].classList.add('active');
     slides[current].classList.remove('exit-up');
-    // Reset previous after transition
     setTimeout(function() {{
       slides[from].classList.remove('exit-up');
+      locked = false;
     }}, 420);
-    // Progress
     var allDots = dots.querySelectorAll('.prog-dot');
-    allDots.forEach(function(d, i) {{
-      d.classList.toggle('on', i === current);
-    }});
+    allDots.forEach(function(d, i) {{ d.classList.toggle('on', i === current); }});
     label.textContent = (current + 1) + ' / ' + slides.length;
-    // Trigger counter if present
-    var hero = slides[current].querySelector('[data-target]');
-    if (hero) animateCounter(hero);
+    triggerSlideAnimations(current);
   }}
 
   // Start
   slides[0].classList.add('active');
+  triggerSlideAnimations(0);
 
   // Keyboard
   document.addEventListener('keydown', function(e) {{
     if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === ' ') {{
-      e.preventDefault();
-      goTo(current + 1);
+      e.preventDefault(); goTo(current + 1);
     }} else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {{
-      e.preventDefault();
-      goTo(current - 1);
+      e.preventDefault(); goTo(current - 1);
     }}
   }});
 
@@ -1113,8 +1299,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
     e.preventDefault();
     if (scrollLock) return;
     scrollLock = true;
-    if (e.deltaY > 0) goTo(current + 1);
-    else goTo(current - 1);
+    if (e.deltaY > 0) goTo(current + 1); else goTo(current - 1);
     setTimeout(function() {{ scrollLock = false; }}, 450);
   }}, {{ passive: false }});
 
@@ -1126,10 +1311,7 @@ body.scroll-mode #toggle-all {{ display: none; }}
   window.addEventListener('touchend', function(e) {{
     if (document.body.classList.contains('scroll-mode')) return;
     var dy = touchStartY - e.changedTouches[0].clientY;
-    if (Math.abs(dy) > 30) {{
-      if (dy > 0) goTo(current + 1);
-      else goTo(current - 1);
-    }}
+    if (Math.abs(dy) > 30) {{ if (dy > 0) goTo(current + 1); else goTo(current - 1); }}
   }}, {{ passive: true }});
 
   // View-all toggle
@@ -1138,17 +1320,14 @@ body.scroll-mode #toggle-all {{ display: none; }}
     if (document.body.classList.contains('scroll-mode')) {{
       slides.forEach(function(s) {{
         s.classList.add('active');
-        var h = s.querySelector('[data-target]');
-        if (h) animateCounter(h);
+        triggerSlideAnimations(slides.indexOf(s));
       }});
     }} else {{
-      slides.forEach(function(s, i) {{
-        s.classList.toggle('active', i === current);
-      }});
+      slides.forEach(function(s, i) {{ s.classList.toggle('active', i === current); }});
     }}
   }});
 
-  // Counter animation
+  // Counter animation with pop on finish
   function animateCounter(el) {{
     var target = parseInt(el.dataset.target, 10);
     if (isNaN(target) || target === 0) return;
@@ -1159,14 +1338,118 @@ body.scroll-mode #toggle-all {{ display: none; }}
       var progress = Math.min(elapsed / duration, 1);
       var eased = 1 - Math.pow(1 - progress, 3);
       el.textContent = Math.round(eased * target).toLocaleString();
-      if (progress < 1) requestAnimationFrame(step);
+      if (progress < 1) {{
+        requestAnimationFrame(step);
+      }} else {{
+        el.textContent = target.toLocaleString();
+        // Pop
+        el.style.transform = 'scale(1.1)';
+        el.style.transition = 'transform 0.18s cubic-bezier(.22,1,.36,1)';
+        setTimeout(function() {{ el.style.transform = 'scale(1)'; }}, 180);
+      }}
     }}
     requestAnimationFrame(step);
   }}
 
-  // Trigger counter on first active slide
-  var firstHero = slides[0].querySelector('[data-target]');
-  if (firstHero) animateCounter(firstHero);
+  // ── Guess-before-reveal ──────────────────────────────────────────────────
+  var guessDone = false;
+  var CORRECT_IDX = 2; // hook/reveal slide index (slide-opening=0, slide-guess=1, slide-hook=2)
+  document.querySelectorAll('.guess-btn').forEach(function(btn) {{
+    btn.addEventListener('click', function() {{
+      if (guessDone) return;
+      guessDone = true;
+      var guess = btn.dataset.guess;
+      var reaction = document.getElementById('guess-reaction');
+      var msg = guess === 'correct' ? '🎯 Nailed it!' :
+                guess === 'low' ? '😯 Too modest!' : '🚀 Bold guess!';
+      reaction.textContent = msg;
+      reaction.style.display = 'block';
+      document.querySelectorAll('.guess-btn').forEach(function(b) {{
+        b.disabled = true;
+        b.style.opacity = b.dataset.guess === 'correct' ? '1' : '0.35';
+        if (b.dataset.guess === 'correct') {{ b.style.borderColor = 'var(--matcha)'; b.style.color = 'var(--matcha)'; }}
+      }});
+      setTimeout(function() {{ goTo(CORRECT_IDX); }}, 1800);
+    }});
+  }});
+
+  // ── Archetype card-flip ──────────────────────────────────────────────────
+  var archScene = document.getElementById('arch-scene');
+  if (archScene) {{
+    archScene.addEventListener('click', function() {{
+      archScene.classList.toggle('flipped');
+    }});
+  }}
+
+  // ── Heatmap custom tooltip ───────────────────────────────────────────────
+  var hmTooltip = document.getElementById('hm-tooltip');
+  document.addEventListener('mousemove', function(e) {{
+    var cell = e.target.closest('.hm-cell');
+    if (!cell) {{ hmTooltip.classList.remove('visible'); return; }}
+    var date = cell.dataset.date || '';
+    var count = cell.dataset.count || '0';
+    hmTooltip.textContent = date + ' · ' + count + (count === '1' ? ' contribution' : ' contributions');
+    hmTooltip.classList.add('visible');
+    var x = e.clientX + 12, y = e.clientY - 36;
+    if (x + 200 > window.innerWidth) x = e.clientX - 200;
+    hmTooltip.style.left = x + 'px';
+    hmTooltip.style.top = y + 'px';
+  }});
+  document.addEventListener('mouseleave', function() {{ hmTooltip.classList.remove('visible'); }});
+
+  // ── Language bar expand ──────────────────────────────────────────────────
+  document.querySelectorAll('.lang-row').forEach(function(row) {{
+    row.addEventListener('click', function() {{
+      var wasExpanded = row.classList.contains('expanded');
+      document.querySelectorAll('.lang-row').forEach(function(r) {{ r.classList.remove('expanded'); }});
+      if (!wasExpanded) {{
+        row.classList.add('expanded');
+        var detail = row.querySelector('.lang-detail');
+        if (detail && !detail.dataset.filled) {{
+          var bytes = parseInt(row.dataset.bytes || '0', 10);
+          var lang = row.dataset.lang || '';
+          var kb = bytes > 0 ? (bytes / 1024).toFixed(1) + ' KB' : '–';
+          detail.textContent = lang + ' · ' + kb;
+          detail.dataset.filled = '1';
+        }}
+      }}
+    }});
+  }});
+
+  // ── Share button ─────────────────────────────────────────────────────────
+  var toast = document.getElementById('toast');
+  function showToast() {{
+    toast.classList.add('show');
+    setTimeout(function() {{ toast.classList.remove('show'); }}, 1800);
+  }}
+  document.querySelectorAll('.share-btn').forEach(function(btn) {{
+    btn.addEventListener('click', function(e) {{
+      e.stopPropagation();
+      var slide = btn.closest('.slide');
+      var text = slide ? (slide.dataset.share || document.title) : document.title;
+      if (navigator.clipboard) {{
+        navigator.clipboard.writeText(text).then(showToast).catch(showToast);
+      }} else {{
+        showToast();
+      }}
+    }});
+  }});
+
+  // ── Replay button ─────────────────────────────────────────────────────────
+  var replayBtn = document.getElementById('replay-btn');
+  if (replayBtn) {{
+    replayBtn.addEventListener('click', function() {{
+      guessDone = false;
+      document.querySelectorAll('.guess-btn').forEach(function(b) {{
+        b.disabled = false; b.style.opacity = ''; b.style.borderColor = ''; b.style.color = '';
+      }});
+      var reaction = document.getElementById('guess-reaction');
+      if (reaction) {{ reaction.style.display = 'none'; reaction.textContent = ''; }}
+      if (archScene) archScene.classList.remove('flipped');
+      goTo(0);
+    }});
+  }}
+
 }})();
 </script>
 </body>
