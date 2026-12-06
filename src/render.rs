@@ -2,20 +2,41 @@ use crate::github::GithubStats;
 use crate::sessions::SessionStats;
 
 // ── Developer quotes per slide type ─────────────────────────────────────────
-const QUOTE_OPENING: &str =
-    r#""Talk is cheap. Show me the code." — Linus Torvalds"#;
-const QUOTE_COMMITS: &str =
-    r#""It compiled without errors, so I thought I was dreaming.""#;
-const QUOTE_STREAK: &str =
-    r#""In case of fire: git commit, git push, leave building.""#;
-const QUOTE_LANGUAGES: &str =
-    r#""Bad programmers worry about the code. Good programmers worry about data structures and their relationships." — Torvalds"#;
-const QUOTE_REPOS: &str =
+// EN / VI pairs — no curly-quote decoration
+const QUOTE_OPENING_EN: &str =
+    "Talk is cheap. Show me the code. — Linus Torvalds";
+const QUOTE_OPENING_VI: &str =
+    "Nói thì dễ. Cho xem code đi. — Linus Torvalds";
+
+const QUOTE_COMMITS_EN: &str =
+    "It compiled without errors, so I thought I was dreaming.";
+const QUOTE_COMMITS_VI: &str =
+    "Build không lỗi, tưởng mình đang mơ.";
+
+const QUOTE_STREAK_EN: &str =
+    "In case of fire: git commit, git push, leave building.";
+const QUOTE_STREAK_VI: &str =
+    "Có cháy: git commit, git push, rồi chạy.";
+
+const QUOTE_LANGUAGES_EN: &str =
+    "Bad programmers worry about the code. Good programmers worry about data structures… — Torvalds";
+const QUOTE_LANGUAGES_VI: &str =
+    "Lập trình viên tệ lo về code. Người giỏi lo về cấu trúc dữ liệu. — Torvalds";
+
+const QUOTE_REPOS_EN: &str =
     r#"git commit -m "final-final-FINAL version""#;
-const QUOTE_AI: &str =
-    r#""Intelligence is the ability to avoid doing work, yet getting the work done." — Torvalds"#;
-const QUOTE_CLOSING: &str =
-    r#""Good software, like wine, takes time." — Joel Spolsky"#;
+const QUOTE_REPOS_VI: &str =
+    r#"git commit -m "phiên-bản-cuối-THẬT-SỰ-CUỐI""#;
+
+const QUOTE_AI_EN: &str =
+    "Intelligence is the ability to avoid doing work, yet getting the work done. — Torvalds";
+const QUOTE_AI_VI: &str =
+    "Thông minh là làm ít nhất có thể mà vẫn xong việc. — Torvalds";
+
+const QUOTE_CLOSING_EN: &str =
+    "Good software, like wine, takes time. — Joel Spolsky";
+const QUOTE_CLOSING_VI: &str =
+    "Phần mềm tốt, như rượu vang, cần thời gian. — Joel Spolsky";
 
 pub struct Wrapped {
     pub year: u16,
@@ -506,9 +527,9 @@ fn render_document(w: &Wrapped) -> String {
         format!(
             r#"<section class="slide" id="slide-peak" data-share="Biggest day: {count} commits on {date}">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">your biggest day</div>
+    <div class="slide-eyebrow reveal-el" data-en="your biggest day" data-vi="ngày bận rộn nhất">your biggest day</div>
     <div class="slide-hero reveal-el" data-target="{count}">{count}</div>
-    <div class="slide-label reveal-el">commits on {date_fmt}</div>
+    <div class="slide-label reveal-el" data-en="commits on {date_fmt}" data-vi="commit vào {date_fmt}">commits on {date_fmt}</div>
     <div class="slide-sub reveal-el">{date}</div>
     <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
@@ -692,6 +713,19 @@ body {{
   transition: border-color 0.15s, color 0.15s;
 }}
 #toggle-all:hover {{ border-color: var(--pink-dim); color: var(--pink); }}
+/* ── LANGUAGE TOGGLE BUTTON ──────────────────────── */
+#lang-toggle {{
+  position: fixed; top: 1rem; left: 1rem;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--dim);
+  font-family: var(--font);
+  font-size: 0.65rem; letter-spacing: 0.08em;
+  padding: 4px 10px; cursor: pointer; border-radius: 3px;
+  z-index: 100;
+  transition: border-color 0.15s, color 0.15s;
+}}
+#lang-toggle:hover {{ border-color: var(--pink-dim); color: var(--pink); }}
 /* ── SCROLL MODE ─────────────────────────────────── */
 body.scroll-mode {{ overflow: auto; height: auto; }}
 body.scroll-mode .slide {{
@@ -731,13 +765,13 @@ body.scroll-mode #toggle-all {{ display: none; }}
   margin-top: 1.5rem; opacity: 0.5;
 }}
 /* ── HEATMAP ─────────────────────────────────────── */
-.heatmap-scroll {{ overflow-x: auto; position: relative; }}
+.heatmap-scroll {{ overflow: hidden; position: relative; }}
 .heatmap-grid {{
   display: grid;
-  grid-template-columns: repeat(53, 1fr);
+  grid-template-columns: repeat(53, minmax(0, 1fr));
   grid-template-rows: repeat(7, 1fr);
   grid-auto-flow: column;
-  gap: 2px; min-width: 540px;
+  gap: 1px; width: 100%;
 }}
 .hm-cell {{
   width: 100%; aspect-ratio: 1; border-radius: 2px;
@@ -949,24 +983,24 @@ body.scroll-mode #toggle-all {{ display: none; }}
 <section class="slide" id="slide-opening" data-share="bruksama wrapped {year}">
   <div class="slide-inner">
     <div class="title-wrap">
-      <div class="opening-eyebrow reveal-el">year in review</div>
+      <div class="opening-eyebrow reveal-el" data-en="year in review" data-vi="điểm lại năm qua">year in review</div>
       <div class="opening-title reveal-el">
         <span class="w1">BRUKSAMA</span><br>
         <span class="w2">WRAPPED</span>&nbsp;<span class="w1">{year}</span>
       </div>
-      <div class="slide-quote reveal-el">{quote}</div>
-      <div class="opening-hint reveal-el">scroll or press space to begin →</div>
-      <div class="keyboard-hint reveal-el">← → space</div>
+      <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
+      <div class="opening-hint reveal-el" data-en="scroll or press space to begin →" data-vi="cuộn hoặc nhấn space để bắt đầu →">scroll or press space to begin →</div>
+      <div class="keyboard-hint reveal-el" data-en="← → space" data-vi="← → space">← → space</div>
     </div>
   </div>
-</section>"#, year = w.year, quote = QUOTE_OPENING));
+</section>"#, year = w.year, quote_en = QUOTE_OPENING_EN, quote_vi = QUOTE_OPENING_VI));
 
     // Slide 2 — Guess-before-reveal
     doc.push_str(&format!(r#"
 <section class="slide" id="slide-guess" data-share="How many commits in {year}? Take a guess">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">quick quiz</div>
-    <div class="slide-label reveal-el" style="font-size:1.5rem;color:var(--text)">How many commits did you ship in {year}?</div>
+    <div class="slide-eyebrow reveal-el" data-en="quick quiz" data-vi="câu hỏi nhỏ">quick quiz</div>
+    <div class="slide-label reveal-el" style="font-size:1.5rem;color:var(--text)" data-en="How many commits did you ship in {year}?" data-vi="Bạn đã ship bao nhiêu commit trong {year}?">How many commits did you ship in {year}?</div>
     <div class="guess-options reveal-el">
       <button class="guess-btn" data-guess="low">{low}</button>
       <button class="guess-btn" data-guess="correct">{correct}</button>
@@ -985,11 +1019,11 @@ body.scroll-mode #toggle-all {{ display: none; }}
     doc.push_str(&format!(r#"
 <section class="slide" id="slide-hook" data-share="{commits} commits shipped in {year}">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">your year in code</div>
+    <div class="slide-eyebrow reveal-el" data-en="your year in code" data-vi="năm của bạn trong code">your year in code</div>
     <div class="slide-hero reveal-el" data-target="{commits}">{commits}</div>
-    <div class="slide-label reveal-el">commits shipped in {year}</div>
+    <div class="slide-label reveal-el" data-en="commits shipped in {year}" data-vi="commit đã ship trong {year}">commits shipped in {year}</div>
     <div class="slide-sub reveal-el">{first_date} → {last_date}{yoy}</div>
-    <div class="slide-quote reveal-el">{quote}</div>
+    <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
     <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
@@ -1000,19 +1034,20 @@ body.scroll-mode #toggle-all {{ display: none; }}
         yoy = if w.yoy_line.is_empty() { String::new() } else {
             format!(" · <span style='color:var(--matcha)'>{}</span>", html_escape(&w.yoy_line))
         },
-        quote = QUOTE_COMMITS,
+        quote_en = QUOTE_COMMITS_EN,
+        quote_vi = QUOTE_COMMITS_VI,
     ));
 
     // Slide 4 — Heatmap
     doc.push_str(&format!(r#"
 <section class="slide" id="slide-heatmap" data-share="{commits} contributions across 52 weeks — {prs} PRs">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">52 weeks</div>
-    <div class="slide-label reveal-el" style="margin-bottom:0.75rem">contribution heatmap</div>
+    <div class="slide-eyebrow reveal-el" data-en="52 weeks" data-vi="52 tuần">52 weeks</div>
+    <div class="slide-label reveal-el" style="margin-bottom:0.75rem" data-en="contribution heatmap" data-vi="contribution heatmap">contribution heatmap</div>
     <div class="heatmap-scroll reveal-el">
       <div class="heatmap-grid">{heatmap}</div>
     </div>
-    <div class="slide-sub reveal-el">{commits} contributions · {prs} pull requests</div>
+    <div class="slide-sub reveal-el" data-en="{commits} contributions · {prs} pull requests" data-vi="{commits} contributions · {prs} pull requests">{commits} contributions · {prs} pull requests</div>
     <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
@@ -1028,17 +1063,18 @@ body.scroll-mode #toggle-all {{ display: none; }}
     doc.push_str(&format!(r#"
 <section class="slide" id="slide-streak" data-share="{streak}-day commit streak in {year}">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">longest streak</div>
+    <div class="slide-eyebrow reveal-el" data-en="longest streak" data-vi="streak dài nhất">longest streak</div>
     <div class="slide-hero reveal-el" data-target="{streak}">{streak}</div>
-    <div class="slide-label reveal-el">consecutive days of commits</div>
+    <div class="slide-label reveal-el" data-en="consecutive days of commits" data-vi="ngày liên tiếp có commit">consecutive days of commits</div>
     <div class="slide-sub reveal-el">{streak_unit}</div>
-    <div class="slide-quote reveal-el">{quote}</div>
+    <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
     <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         streak = w.longest_streak,
         streak_unit = html_escape(&streak_unit),
-        quote = QUOTE_STREAK,
+        quote_en = QUOTE_STREAK_EN,
+        quote_vi = QUOTE_STREAK_VI,
         year = w.year,
     ));
 
@@ -1046,16 +1082,17 @@ body.scroll-mode #toggle-all {{ display: none; }}
     doc.push_str(&format!(r#"
 <section class="slide" id="slide-languages" data-share="top language {year}: {hero_lang}">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">your languages</div>
+    <div class="slide-eyebrow reveal-el" data-en="your languages" data-vi="ngôn ngữ của bạn">your languages</div>
     <div class="hero-lang reveal-el">{hero_lang}</div>
     <div class="lang-list reveal-el" style="margin-top:0.5rem">{lang_bars}</div>
-    <div class="slide-quote reveal-el">{quote}</div>
+    <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
     <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         hero_lang = html_escape(&w.hero_lang),
         lang_bars = w.lang_bars_html,
-        quote = QUOTE_LANGUAGES,
+        quote_en = QUOTE_LANGUAGES_EN,
+        quote_vi = QUOTE_LANGUAGES_VI,
         year = w.year,
     ));
 
@@ -1063,10 +1100,10 @@ body.scroll-mode #toggle-all {{ display: none; }}
     doc.push_str(&format!(r#"
 <section class="slide" id="slide-hours" data-share="peak coding hour: {peak_hour}">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">when you code</div>
-    <div class="slide-label reveal-el">hour-of-day — your peak: <span style="color:var(--pink)">{peak_hour}</span></div>
+    <div class="slide-eyebrow reveal-el" data-en="when you code" data-vi="khi bạn code">when you code</div>
+    <div class="slide-label reveal-el" data-en="hour-of-day — your peak: <span style='color:var(--pink)'>{peak_hour}</span>" data-vi="giờ trong ngày — đỉnh cao: <span style='color:var(--pink)'>{peak_hour}</span>">hour-of-day — your peak: <span style="color:var(--pink)">{peak_hour}</span></div>
     <div class="reveal-el">{hour_chart}</div>
-    <div class="slide-sub reveal-el">derived from real commit timestamps</div>
+    <div class="slide-sub reveal-el" data-en="derived from real commit timestamps" data-vi="từ timestamp thật của commit">derived from real commit timestamps</div>
     <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
@@ -1078,8 +1115,8 @@ body.scroll-mode #toggle-all {{ display: none; }}
     doc.push_str(&format!(r#"
 <section class="slide" id="slide-dow" data-share="most active day: {dow_top}">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">day-of-week</div>
-    <div class="slide-label reveal-el">your most active day: <span style="color:var(--pink)">{dow_top}</span></div>
+    <div class="slide-eyebrow reveal-el" data-en="day-of-week" data-vi="thứ trong tuần">day-of-week</div>
+    <div class="slide-label reveal-el" data-en="your most active day: <span style='color:var(--pink)'>{dow_top}</span>" data-vi="ngày hoạt động nhiều nhất: <span style='color:var(--pink)'>{dow_top}</span>">your most active day: <span style="color:var(--pink)">{dow_top}</span></div>
     <div class="reveal-el">{dow_chart}</div>
     <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
@@ -1092,15 +1129,16 @@ body.scroll-mode #toggle-all {{ display: none; }}
     doc.push_str(&format!(r#"
 <section class="slide" id="slide-repos" data-share="main stage {year}: top repositories">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">your main stage</div>
-    <div class="slide-label reveal-el" style="margin-bottom:0.75rem">top repositories</div>
+    <div class="slide-eyebrow reveal-el" data-en="your main stage" data-vi="sân khấu chính">your main stage</div>
+    <div class="slide-label reveal-el" style="margin-bottom:0.75rem" data-en="top repositories" data-vi="kho lưu trữ hàng đầu">top repositories</div>
     <div class="repo-list reveal-el">{repos}</div>
-    <div class="slide-quote reveal-el">{quote}</div>
+    <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
     <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         repos = w.top_repos_html,
-        quote = QUOTE_REPOS,
+        quote_en = QUOTE_REPOS_EN,
+        quote_vi = QUOTE_REPOS_VI,
         year = w.year,
     ));
 
@@ -1108,18 +1146,18 @@ body.scroll-mode #toggle-all {{ display: none; }}
     doc.push_str(&format!(r#"
 <section class="slide" id="slide-ai" data-share="{sessions} AI sessions · {msgs} messages in {year}">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">AI sprint</div>
+    <div class="slide-eyebrow reveal-el" data-en="AI sprint" data-vi="sprint AI">AI sprint</div>
     <div class="slide-hero reveal-el" data-target="{sessions}">{sessions}</div>
-    <div class="slide-label reveal-el">Claude sessions · <span style="color:var(--matcha)">{msgs} messages</span></div>
-    <div class="slide-sub reveal-el">busiest day: {busiest_day} ({busiest_count} sessions)</div>
-    <div class="slide-quote reveal-el">{quote}</div>
+    <div class="slide-label reveal-el" data-en="Claude sessions · {msgs} messages" data-vi="phiên Claude · {msgs} tin nhắn">Claude sessions · <span style="color:var(--matcha)">{msgs} messages</span></div>
+    <div class="slide-sub reveal-el" data-en="busiest day: {busiest_day} ({busiest_count} sessions)" data-vi="ngày bận nhất: {busiest_day} ({busiest_count} phiên)">busiest day: {busiest_day} ({busiest_count} sessions)</div>
+    <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
     <div class="sprint-cols reveal-el">
       <div>
-        <div class="sprint-col-title">top projects</div>
+        <div class="sprint-col-title" data-en="top projects" data-vi="dự án hàng đầu">top projects</div>
         {sprint}
       </div>
       <div>
-        <div class="sprint-col-title">top tools</div>
+        <div class="sprint-col-title" data-en="top tools" data-vi="công cụ hàng đầu">top tools</div>
         {tools}
       </div>
     </div>
@@ -1132,7 +1170,8 @@ body.scroll-mode #toggle-all {{ display: none; }}
         busiest_count = w.busiest_day.1,
         sprint = w.ai_sprint_html,
         tools = w.top_tools_html,
-        quote = QUOTE_AI,
+        quote_en = QUOTE_AI_EN,
+        quote_vi = QUOTE_AI_VI,
         year = w.year,
     ));
 
@@ -1140,8 +1179,8 @@ body.scroll-mode #toggle-all {{ display: none; }}
     doc.push_str(&format!(r#"
 <section class="slide" id="slide-relatable" data-share="bruksama in perspective — {year} by the numbers">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">put in perspective</div>
-    <div class="slide-label reveal-el" style="margin-bottom:0.75rem">numbers that land</div>
+    <div class="slide-eyebrow reveal-el" data-en="put in perspective" data-vi="nhìn lại con số">put in perspective</div>
+    <div class="slide-label reveal-el" style="margin-bottom:0.75rem" data-en="numbers that land" data-vi="số liệu đáng ngẫm">numbers that land</div>
     <div class="reveal-el">{relatable}</div>
     <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
@@ -1154,13 +1193,12 @@ body.scroll-mode #toggle-all {{ display: none; }}
     doc.push_str(&format!(r#"
 <section class="slide" id="slide-archetype" data-share="archetype: {arch}">
   <div class="slide-inner">
-    <div class="slide-eyebrow reveal-el">you are</div>
+    <div class="slide-eyebrow reveal-el" data-en="you are" data-vi="bạn là">you are</div>
     <div class="arch-flip-scene reveal-el" id="arch-scene">
       <div class="arch-flip-card">
         <div class="arch-flip-front">
           <div class="arch-flip-hint">
-            <span class="flip-icon">▚</span>
-            <span>TAP TO REVEAL</span>
+            <span data-en="TAP TO REVEAL" data-vi="NHẤN ĐỂ KHÁM PHÁ">TAP TO REVEAL</span>
           </div>
         </div>
         <div class="arch-flip-back">
@@ -1183,19 +1221,20 @@ body.scroll-mode #toggle-all {{ display: none; }}
 <section class="slide" id="slide-outro" data-share="that's a wrap — bruksama wrapped {year}">
   <div class="slide-inner">
     <div class="opening-title reveal-el" style="margin-bottom:1.5rem">
-      <span class="w1">that's a</span><br><span class="w2">wrap.</span>
+      <span class="w1" data-en="that's a" data-vi="đó là tất cả">that's a</span><br><span class="w2" data-en="wrap." data-vi=".">wrap.</span>
     </div>
-    <div class="slide-quote reveal-el">{quote}</div>
+    <div class="slide-quote reveal-el" data-en="{quote_en}" data-vi="{quote_vi}">{quote_en}</div>
     <div class="outro-line reveal-el">bruksama-wrapped · {year} · built with Rust</div>
     <div class="outro-line reveal-el">data: <a href="https://github.com/bruksama" target="_blank">github.com/bruksama</a> + ~/.claude/sessions</div>
     <div class="outro-line reveal-el" style="margin-top:0.5rem;color:var(--dim);font-size:0.65rem">{footer_note}</div>
-    <button class="replay-btn reveal-el" id="replay-btn">↻ replay</button>
+    <button class="replay-btn reveal-el" id="replay-btn" data-en="↻ replay" data-vi="↻ xem lại">↻ replay</button>
     <button class="share-btn" title="Copy to clipboard">⤴</button>
   </div>
 </section>"#,
         year = w.year,
         footer_note = html_escape(&w.footer_note),
-        quote = QUOTE_CLOSING,
+        quote_en = QUOTE_CLOSING_EN,
+        quote_vi = QUOTE_CLOSING_VI,
     ));
 
     doc.push_str("\n</div>"); // #deck
@@ -1207,7 +1246,8 @@ body.scroll-mode #toggle-all {{ display: none; }}
   <div class="prog-dots" id="prog-dots"></div>
   <span class="prog-label" id="prog-label">1 / {total}</span>
 </div>
-<button id="toggle-all" title="Toggle scroll mode">view all</button>"#,
+<button id="lang-toggle" title="Switch language">EN</button>
+<button id="toggle-all" title="Toggle scroll mode" data-en="view all" data-vi="xem tất cả">view all</button>"#,
         total = total_slides,
     ));
     // ── SCRIPT ────────────────────────────────────────────────────────────────
@@ -1354,14 +1394,20 @@ body.scroll-mode #toggle-all {{ display: none; }}
   // ── Guess-before-reveal ──────────────────────────────────────────────────
   var guessDone = false;
   var CORRECT_IDX = 2; // hook/reveal slide index (slide-opening=0, slide-guess=1, slide-hook=2)
+  var guessReactionMsgs = {{
+    en: {{ correct: '🎯 Nailed it!', low: '😯 Too modest!', high: '🚀 Bold guess!' }},
+    vi: {{ correct: '🎯 Chính xác!', low: '😯 Khiêm tốn quá!', high: '🚀 Dự đoán táo bạo!' }}
+  }};
   document.querySelectorAll('.guess-btn').forEach(function(btn) {{
     btn.addEventListener('click', function() {{
       if (guessDone) return;
       guessDone = true;
       var guess = btn.dataset.guess;
       var reaction = document.getElementById('guess-reaction');
-      var msg = guess === 'correct' ? '🎯 Nailed it!' :
-                guess === 'low' ? '😯 Too modest!' : '🚀 Bold guess!';
+      var msgs = guessReactionMsgs[lang] || guessReactionMsgs.en;
+      var msg = msgs[guess] || msgs.correct;
+      reaction.dataset.en = guessReactionMsgs.en[guess] || guessReactionMsgs.en.correct;
+      reaction.dataset.vi = guessReactionMsgs.vi[guess] || guessReactionMsgs.vi.correct;
       reaction.textContent = msg;
       reaction.style.display = 'block';
       document.querySelectorAll('.guess-btn').forEach(function(b) {{
@@ -1447,6 +1493,20 @@ body.scroll-mode #toggle-all {{ display: none; }}
       if (reaction) {{ reaction.style.display = 'none'; reaction.textContent = ''; }}
       if (archScene) archScene.classList.remove('flipped');
       goTo(0);
+    }});
+  }}
+
+  // ── Language switcher ─────────────────────────────────────────────────────
+  var lang = 'en';
+  var langToggle = document.getElementById('lang-toggle');
+  if (langToggle) {{
+    langToggle.addEventListener('click', function() {{
+      lang = lang === 'en' ? 'vi' : 'en';
+      this.textContent = lang.toUpperCase();
+      document.body.classList.toggle('lang-vi', lang === 'vi');
+      document.querySelectorAll('[data-en]').forEach(function(el) {{
+        el.innerHTML = lang === 'vi' ? el.dataset.vi : el.dataset.en;
+      }});
     }});
   }}
 
