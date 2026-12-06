@@ -10,6 +10,7 @@ pub struct SessionStats {
     pub top_projects: Vec<(String, usize)>,
     pub top_tools: Vec<(String, usize)>,
     pub busiest_day: (String, usize),
+    pub session_hours: [u32; 24], // sessions started per hour 0-23
 }
 
 pub fn parse_sessions(year: u16) -> Result<SessionStats> {
@@ -27,6 +28,7 @@ pub fn parse_sessions(year: u16) -> Result<SessionStats> {
     let mut project_counts: HashMap<String, usize> = HashMap::new();
     let mut tool_counts: HashMap<String, usize> = HashMap::new();
     let mut sessions_per_day: HashMap<String, usize> = HashMap::new();
+    let mut session_hours = [0u32; 24];
     let mut first_date = String::new();
     let mut last_date = String::new();
     let year_prefix = format!("{}", year);
@@ -38,6 +40,7 @@ pub fn parse_sessions(year: u16) -> Result<SessionStats> {
         };
 
         let mut session_date: Option<String> = None;
+        let mut session_hour: Option<usize> = None;
         let mut session_user_msgs = 0usize;
         let mut session_cwd: Option<String> = None;
         let mut has_messages = false;
@@ -51,11 +54,12 @@ pub fn parse_sessions(year: u16) -> Result<SessionStats> {
                 Err(_) => continue,
             };
 
-            // Extract date from timestamp fields
+            // Extract date + hour from timestamp fields (first occurrence wins)
             if session_date.is_none()
                 && let Some(ts) = v.get("timestamp").and_then(|t| t.as_str())
                     && ts.starts_with(&year_prefix) {
                         session_date = Some(ts[..10].to_owned());
+                        session_hour = parse_hour_from_ts(ts);
                     }
 
             // Also check message-level timestamp
@@ -66,6 +70,7 @@ pub fn parse_sessions(year: u16) -> Result<SessionStats> {
                     .and_then(|t| t.as_str())
                     && ts.starts_with(&year_prefix) {
                         session_date = Some(ts[..10].to_owned());
+                        session_hour = parse_hour_from_ts(ts);
                     }
 
             let msg_type = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
@@ -75,7 +80,6 @@ pub fn parse_sessions(year: u16) -> Result<SessionStats> {
                     has_messages = true;
                     session_user_msgs += 1;
 
-                    // Extract cwd from hook content if present
                     if session_cwd.is_none()
                         && let Some(cwd) = extract_cwd_from_value(&v) {
                             session_cwd = Some(cwd);
@@ -83,7 +87,6 @@ pub fn parse_sessions(year: u16) -> Result<SessionStats> {
                 }
                 "assistant" => {
                     has_messages = true;
-                    // Extract tool names used
                     if let Some(content_arr) = v
                         .get("message")
                         .and_then(|m| m.get("content"))
@@ -100,7 +103,6 @@ pub fn parse_sessions(year: u16) -> Result<SessionStats> {
                 _ => {}
             }
 
-            // Extract cwd from hook attachment
             if session_cwd.is_none()
                 && let Some(cwd) = extract_cwd_from_value(&v) {
                     session_cwd = Some(cwd);
@@ -114,7 +116,11 @@ pub fn parse_sessions(year: u16) -> Result<SessionStats> {
         total_sessions += 1;
         total_user_messages += session_user_msgs;
 
-        // Extract project name from cwd or file path
+        if let Some(h) = session_hour
+            && h < 24 {
+                session_hours[h] += 1;
+            }
+
         let project_name = if let Some(cwd) = session_cwd {
             project_name_from_path(&cwd)
         } else {
@@ -134,12 +140,10 @@ pub fn parse_sessions(year: u16) -> Result<SessionStats> {
         }
     }
 
-    // Build sorted top projects (top 5)
     let mut top_projects: Vec<(String, usize)> = project_counts.into_iter().collect();
     top_projects.sort_by_key(|a| std::cmp::Reverse(a.1));
     top_projects.truncate(5);
 
-    // Build sorted top tools (top 5)
     let mut top_tools: Vec<(String, usize)> = tool_counts.into_iter().collect();
     top_tools.sort_by_key(|a| std::cmp::Reverse(a.1));
     top_tools.truncate(5);
@@ -151,7 +155,6 @@ pub fn parse_sessions(year: u16) -> Result<SessionStats> {
         last_date = format!("{}-12-31", year);
     }
 
-    // Find busiest day
     let busiest_day = sessions_per_day
         .iter()
         .max_by_key(|&(_, &v)| v)
@@ -165,15 +168,24 @@ pub fn parse_sessions(year: u16) -> Result<SessionStats> {
         top_projects,
         top_tools,
         busiest_day,
+        session_hours,
     })
 }
 
+/// Parse hour (0–23) from an ISO-8601 timestamp string like "2026-11-27T22:31:05Z".
+fn parse_hour_from_ts(ts: &str) -> Option<usize> {
+    // Format: YYYY-MM-DDTHH:... — hour is at index 11..13
+    if ts.len() >= 13 {
+        ts[11..13].parse().ok()
+    } else {
+        None
+    }
+}
+
 fn extract_cwd_from_value(v: &Value) -> Option<String> {
-    // Direct cwd field
     if let Some(cwd) = v.get("cwd").and_then(|c| c.as_str()) {
         return Some(cwd.to_owned());
     }
-    // Inside attachment content (hook JSON embedded as string)
     if let Some(content) = v
         .get("attachment")
         .and_then(|a| a.get("content"))
@@ -187,7 +199,6 @@ fn extract_cwd_from_value(v: &Value) -> Option<String> {
 
 fn project_name_from_path(path: &str) -> String {
     let normalized = path.replace('\\', "/");
-    // Last component of the path
     normalized
         .trim_end_matches('/')
         .rsplit('/')
@@ -198,19 +209,14 @@ fn project_name_from_path(path: &str) -> String {
 
 fn project_name_from_jsonl_path(path: &str) -> String {
     let normalized = path.replace('\\', "/");
-    // .claude/projects/C--Users-c-orca-projects-<name>/<session>.jsonl
-    // parent dir name encodes path
     if let Some(dir) = normalized.rsplit('/').nth(1) {
-        // Convert C--Users-c-orca-projects-<name> → <name>
         let parts: Vec<&str> = dir.split('-').collect();
-        // Find "projects" segment, take what follows
         if let Some(pos) = parts.iter().position(|&s| s == "projects") {
             let project = parts[pos + 1..].join("-");
             if !project.is_empty() {
                 return project;
             }
         }
-        // Fallback: last hyphen-separated token
         return parts.last().unwrap_or(&"unknown").to_string();
     }
     "unknown".to_owned()
@@ -240,5 +246,12 @@ mod tests {
             ),
             "auto-submit"
         );
+    }
+
+    #[test]
+    fn test_parse_hour_from_ts() {
+        assert_eq!(parse_hour_from_ts("2026-11-27T22:31:05Z"), Some(22));
+        assert_eq!(parse_hour_from_ts("2026-11-27T00:00:00Z"), Some(0));
+        assert_eq!(parse_hour_from_ts("short"), None);
     }
 }

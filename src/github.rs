@@ -6,10 +6,14 @@ use std::collections::HashMap;
 pub struct GithubStats {
     pub total_commits: u32,
     pub total_prs: u32,
+    pub prev_year_commits: u32,
     pub repos_touched: Vec<RepoStat>,
     pub language_breakdown: Vec<(String, usize)>,
     pub contribution_weeks: Vec<[u8; 7]>,
     pub most_active_day: String,
+    pub day_of_week: [u32; 7], // index 0 = Sunday .. 6 = Saturday
+    pub peak_day: Option<(String, u32)>, // (date, contributionCount)
+    pub commit_hours: [u32; 24], // hour histogram from REST commit timestamps
     pub longest_streak: u32,
     pub first_commit_date: String,
     pub last_commit_date: String,
@@ -76,6 +80,31 @@ struct Repo {
     description: Option<String>,
     #[serde(rename = "stargazers_count")]
     _stars: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct CommitEntry {
+    commit: CommitInfo,
+}
+
+#[derive(Deserialize)]
+struct CommitInfo {
+    author: CommitAuthor,
+}
+
+#[derive(Deserialize)]
+struct CommitAuthor {
+    date: String,
+}
+
+struct CalendarData {
+    weeks: Vec<[u8; 7]>,
+    total_commits: u32,
+    total_prs: u32,
+    day_of_week: [u32; 7],
+    peak_day: Option<(String, u32)>,
+    first_commit_date: String,
+    last_commit_date: String,
 }
 
 pub fn resolve_token(flag_token: Option<&str>) -> Result<String> {
@@ -147,42 +176,59 @@ pub fn fetch_stats(token: &str, year: u16) -> Result<GithubStats> {
         .user_agent("bruksama-wrapped/0.1")
         .build()?;
 
-    let (contribution_weeks, total_commits, total_prs, first_commit_date, last_commit_date) =
-        fetch_contributions(&client, token, year)
-            .context("fetching contribution calendar")?;
+    let cal = fetch_contributions(&client, token, year)
+        .context("fetching contribution calendar")?;
+
+    let prev_year_commits = fetch_year_total(&client, token, year.saturating_sub(1)).unwrap_or(0);
 
     let repos = fetch_repos(&client, token).context("fetching repos")?;
     let (language_breakdown, repos_touched) =
         process_repos(&client, token, repos, year).context("processing repos")?;
 
-    let most_active_day = find_most_active_day(&contribution_weeks);
-    let longest_streak = compute_longest_streak(&contribution_weeks);
+    // Real commit hours from REST for the top 5 active repos
+    let mut commit_hours = [0u32; 24];
+    for repo in &repos_touched {
+        let hours = fetch_commit_hours(&client, token, &repo.name, year);
+        for (h, c) in hours.iter().enumerate() {
+            commit_hours[h] += *c;
+        }
+    }
+
+    let most_active_day = day_name(
+        cal.day_of_week
+            .iter()
+            .enumerate()
+            .max_by_key(|&(_, &v)| v)
+            .map(|(i, _)| i)
+            .unwrap_or(1),
+    )
+    .to_owned();
+    let longest_streak = compute_longest_streak(&cal.weeks);
 
     Ok(GithubStats {
-        total_commits,
-        total_prs,
+        total_commits: cal.total_commits,
+        total_prs: cal.total_prs,
+        prev_year_commits,
         repos_touched,
         language_breakdown,
-        contribution_weeks,
+        contribution_weeks: cal.weeks,
         most_active_day,
+        day_of_week: cal.day_of_week,
+        peak_day: cal.peak_day,
+        commit_hours,
         longest_streak,
-        first_commit_date,
-        last_commit_date,
+        first_commit_date: cal.first_commit_date,
+        last_commit_date: cal.last_commit_date,
     })
 }
 
-type ContributionResult = Result<(Vec<[u8; 7]>, u32, u32, String, String)>;
-type RepoProcessResult = Result<(Vec<(String, usize)>, Vec<RepoStat>)>;
+fn day_name(idx: usize) -> &'static str {
+    ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][idx % 7]
+}
 
-fn fetch_contributions(
-    client: &Client,
-    token: &str,
-    year: u16,
-) -> ContributionResult {
+fn fetch_contributions(client: &Client, token: &str, year: u16) -> Result<CalendarData> {
     let query = format!(
-        r#"{{
-  "query": "query {{ user(login: \"bruksama\") {{ contributionsCollection(from: \"{year}-01-01T00:00:00Z\", to: \"{year}-12-31T23:59:59Z\") {{ totalCommitContributions totalPullRequestContributions contributionCalendar {{ weeks {{ contributionDays {{ contributionCount date weekday }} }} }} }} }} }}"
-}}"#,
+        r#"{{"query": "query {{ user(login: \"bruksama\") {{ contributionsCollection(from: \"{year}-01-01T00:00:00Z\", to: \"{year}-12-31T23:59:59Z\") {{ totalCommitContributions totalPullRequestContributions contributionCalendar {{ weeks {{ contributionDays {{ contributionCount date weekday }} }} }} }} }} }}"}}"#,
         year = year
     );
 
@@ -206,52 +252,71 @@ fn fetch_contributions(
         .ok_or_else(|| anyhow!("no user data in GraphQL response"))?;
 
     let cc = user.contributions_collection;
-    let total_commits = cc.total_commit_contributions;
-    let total_prs = cc.total_pull_request_contributions;
 
     let mut weeks: Vec<[u8; 7]> = Vec::new();
-    let mut all_days: Vec<&ContributionDay> = Vec::new();
-    let raw_weeks = &cc.contribution_calendar.weeks;
+    let mut day_of_week = [0u32; 7];
+    let mut peak_day: Option<(String, u32)> = None;
+    let mut first = String::from("–");
+    let mut last = String::from("–");
 
-    for week in raw_weeks {
+    for week in &cc.contribution_calendar.weeks {
         let mut row = [0u8; 7];
         for day in &week.contribution_days {
             let wd = day.weekday.unwrap_or(0) as usize;
             if wd < 7 {
                 row[wd] = day.contribution_count;
+                day_of_week[wd] += day.contribution_count as u32;
             }
-            all_days.push(day);
+            if day.contribution_count > 0 {
+                if first == "–" {
+                    first = day.date.clone();
+                }
+                last = day.date.clone();
+                if peak_day
+                    .as_ref()
+                    .is_none_or(|(_, c)| (day.contribution_count as u32) > *c)
+                {
+                    peak_day = Some((day.date.clone(), day.contribution_count as u32));
+                }
+            }
         }
         weeks.push(row);
     }
 
-    // Find first and last commit dates from days with contributions
-    let mut first = String::from("–");
-    let mut last = String::from("–");
-    for day in &all_days {
-        if day.contribution_count > 0 {
-            if first == "–" {
-                first = day.date.clone();
-            }
-            last = day.date.clone();
-        }
-    }
+    Ok(CalendarData {
+        weeks,
+        total_commits: cc.total_commit_contributions,
+        total_prs: cc.total_pull_request_contributions,
+        day_of_week,
+        peak_day,
+        first_commit_date: first,
+        last_commit_date: last,
+    })
+}
 
-    // Sort weeks so we have exactly what we need (keep the raw_weeks data)
-    // Convert raw_weeks to owned Vec<[u8;7]>
-    let mut owned_weeks: Vec<[u8; 7]> = Vec::new();
-    for week in raw_weeks {
-        let mut row = [0u8; 7];
-        for day in &week.contribution_days {
-            let wd = day.weekday.unwrap_or(0) as usize;
-            if wd < 7 {
-                row[wd] = day.contribution_count;
-            }
-        }
-        owned_weeks.push(row);
-    }
+/// Total commit contributions for a single year (used for YoY delta).
+fn fetch_year_total(client: &Client, token: &str, year: u16) -> Result<u32> {
+    let query = format!(
+        r#"{{"query": "query {{ user(login: \"bruksama\") {{ contributionsCollection(from: \"{year}-01-01T00:00:00Z\", to: \"{year}-12-31T23:59:59Z\") {{ totalCommitContributions }} }} }}"}}"#,
+        year = year
+    );
 
-    Ok((owned_weeks, total_commits, total_prs, first, last))
+    let resp: GraphqlResponse = client
+        .post("https://api.github.com/graphql")
+        .bearer_auth(token)
+        .header("Content-Type", "application/json")
+        .body(query)
+        .send()
+        .context("sending YoY GraphQL request")?
+        .json()
+        .context("parsing YoY GraphQL response")?;
+
+    let user = resp
+        .data
+        .and_then(|d| d.user)
+        .ok_or_else(|| anyhow!("no user data in YoY response"))?;
+
+    Ok(user.contributions_collection.total_commit_contributions)
 }
 
 fn fetch_repos(client: &Client, token: &str) -> Result<Vec<Repo>> {
@@ -284,12 +349,13 @@ fn fetch_repos(client: &Client, token: &str) -> Result<Vec<Repo>> {
     Ok(all_repos)
 }
 
+#[allow(clippy::type_complexity)]
 fn process_repos(
     client: &Client,
     token: &str,
     repos: Vec<Repo>,
     year: u16,
-) -> RepoProcessResult {
+) -> Result<(Vec<(String, usize)>, Vec<RepoStat>)> {
     let mut lang_bytes: HashMap<String, usize> = HashMap::new();
     let mut repo_stats: Vec<RepoStat> = Vec::new();
 
@@ -333,6 +399,41 @@ fn process_repos(
     Ok((lang_vec, repo_stats))
 }
 
+/// Hour histogram (0–23) of real commit timestamps for one repo, max 2 pages.
+fn fetch_commit_hours(client: &Client, token: &str, repo: &str, year: u16) -> [u32; 24] {
+    let mut hours = [0u32; 24];
+    for page in 1..=2 {
+        let url = format!(
+            "https://api.github.com/repos/bruksama/{}/commits?author=bruksama&since={}-01-01T00:00:00Z&until={}-12-31T23:59:59Z&per_page=100&page={}",
+            repo, year, year, page
+        );
+        let Ok(resp) = client
+            .get(&url)
+            .bearer_auth(token)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+        else {
+            return hours;
+        };
+        let Ok(entries) = resp.json::<Vec<CommitEntry>>() else {
+            return hours;
+        };
+        if entries.is_empty() {
+            return hours;
+        }
+        for entry in &entries {
+            // commit.author.date is ISO 8601 with hour: "2026-11-27T22:31:05+01:00" (local)
+            let d = &entry.commit.author.date;
+            if d.len() >= 13
+                && let Ok(h) = d[11..13].parse::<usize>()
+                    && h < 24 {
+                        hours[h] += 1;
+                    }
+        }
+    }
+    hours
+}
+
 fn fetch_commit_count(client: &Client, token: &str, repo: &str, year: u16) -> Result<u32> {
     // Use the commits list endpoint with since/until, count pages
     let url = format!(
@@ -374,23 +475,6 @@ fn parse_last_page(link: &str) -> Option<u32> {
     None
 }
 
-fn find_most_active_day(weeks: &[[u8; 7]]) -> String {
-    let names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    let mut totals = [0u32; 7];
-    for week in weeks {
-        for (i, &count) in week.iter().enumerate() {
-            totals[i] += count as u32;
-        }
-    }
-    let max_idx = totals
-        .iter()
-        .enumerate()
-        .max_by_key(|&(_, &v)| v)
-        .map(|(i, _)| i)
-        .unwrap_or(1);
-    names[max_idx].to_owned()
-}
-
 fn compute_longest_streak(weeks: &[[u8; 7]]) -> u32 {
     let mut all: Vec<u8> = Vec::new();
     for week in weeks {
@@ -409,4 +493,16 @@ fn compute_longest_streak(weeks: &[[u8; 7]]) -> u32 {
         }
     }
     max_streak
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_last_page() {
+        let link = r#"<https://api.github.com/repos/x/y/commits?page=2>; rel="next", <https://api.github.com/repos/x/y/commits?page=5>; rel="last""#;
+        assert_eq!(parse_last_page(link), Some(5));
+        assert_eq!(parse_last_page(""), None);
+    }
 }
