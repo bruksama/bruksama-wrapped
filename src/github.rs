@@ -53,6 +53,33 @@ struct ContributionsCollection {
     total_pull_request_contributions: u32,
     #[serde(rename = "contributionCalendar")]
     contribution_calendar: ContributionCalendar,
+    #[serde(rename = "commitContributionsByRepository", default)]
+    commit_contributions_by_repository: Vec<CommitContributionsByRepo>,
+}
+
+#[derive(Deserialize)]
+struct CommitContributionsByRepo {
+    repository: RepoRef,
+    contributions: ContributionCount,
+}
+
+#[derive(Deserialize)]
+struct RepoRef {
+    name: String,
+    description: Option<String>,
+    #[serde(rename = "primaryLanguage")]
+    primary_language: Option<LangRef>,
+}
+
+#[derive(Deserialize)]
+struct LangRef {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct ContributionCount {
+    #[serde(rename = "totalCount")]
+    total_count: u32,
 }
 
 #[derive(Deserialize)]
@@ -78,10 +105,6 @@ struct ContributionDay {
 #[derive(Deserialize)]
 struct Repo {
     name: String,
-    language: Option<String>,
-    description: Option<String>,
-    #[serde(rename = "stargazers_count")]
-    _stars: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +131,7 @@ struct CalendarData {
     peak_day: Option<(String, u32)>,
     first_commit_date: String,
     last_commit_date: String,
+    top_repos: Vec<RepoStat>,
 }
 
 pub fn resolve_token(flag_token: Option<&str>) -> Result<String> {
@@ -184,9 +208,13 @@ pub fn fetch_stats(token: &str, year: u16) -> Result<GithubStats> {
 
     let prev_year_commits = fetch_year_total(&client, token, year.saturating_sub(1)).unwrap_or(0);
 
+    // Top repos come from GraphQL — no REST per-repo commit count needed.
+    let repos_touched = cal.top_repos;
+
+    // Language breakdown from REST (repo languages endpoint, top 30 by recency).
     let repos = fetch_repos(&client, token).context("fetching repos")?;
-    let (language_breakdown, repos_touched) =
-        process_repos(&client, token, repos, year).context("processing repos")?;
+    let language_breakdown =
+        fetch_language_breakdown(&client, token, repos).context("fetching language breakdown")?;
 
     // Real commit hours from REST for the top 5 active repos
     let mut commit_hours = [0u32; 24];
@@ -232,7 +260,7 @@ fn day_name(idx: usize) -> &'static str {
 
 fn fetch_contributions(client: &Client, token: &str, year: u16) -> Result<CalendarData> {
     let query = format!(
-        r#"{{"query": "query {{ user(login: \"bruksama\") {{ contributionsCollection(from: \"{year}-01-01T00:00:00Z\", to: \"{year}-12-31T23:59:59Z\") {{ totalCommitContributions totalPullRequestContributions contributionCalendar {{ weeks {{ contributionDays {{ contributionCount date weekday }} }} }} }} }} }}"}}"#,
+        r#"{{"query": "query {{ user(login: \"bruksama\") {{ contributionsCollection(from: \"{year}-01-01T00:00:00Z\", to: \"{year}-12-31T23:59:59Z\") {{ totalCommitContributions totalPullRequestContributions contributionCalendar {{ weeks {{ contributionDays {{ contributionCount date weekday }} }} }} commitContributionsByRepository(maxRepositories: 25) {{ repository {{ name description primaryLanguage {{ name }} }} contributions {{ totalCount }} }} }} }} }}"}}"#,
         year = year
     );
 
@@ -289,6 +317,24 @@ fn fetch_contributions(client: &Client, token: &str, year: u16) -> Result<Calend
         weeks.push(row);
     }
 
+    // Parse top repos from GraphQL commitContributionsByRepository
+    let mut top_repos: Vec<RepoStat> = cc
+        .commit_contributions_by_repository
+        .into_iter()
+        .map(|r| RepoStat {
+            name: r.repository.name,
+            commits: r.contributions.total_count,
+            language: r
+                .repository
+                .primary_language
+                .map(|l| l.name)
+                .unwrap_or_else(|| "–".to_owned()),
+            description: r.repository.description.unwrap_or_default(),
+        })
+        .collect();
+    top_repos.sort_by_key(|r| std::cmp::Reverse(r.commits));
+    top_repos.truncate(5);
+
     Ok(CalendarData {
         weeks,
         days,
@@ -298,6 +344,7 @@ fn fetch_contributions(client: &Client, token: &str, year: u16) -> Result<Calend
         peak_day,
         first_commit_date: first,
         last_commit_date: last,
+        top_repos,
     })
 }
 
@@ -356,54 +403,35 @@ fn fetch_repos(client: &Client, token: &str) -> Result<Vec<Repo>> {
     Ok(all_repos)
 }
 
-#[allow(clippy::type_complexity)]
-fn process_repos(
+fn fetch_language_breakdown(
     client: &Client,
     token: &str,
     repos: Vec<Repo>,
-    year: u16,
-) -> Result<(Vec<(String, usize)>, Vec<RepoStat>)> {
+) -> Result<Vec<(String, usize)>> {
     let mut lang_bytes: HashMap<String, usize> = HashMap::new();
-    let mut repo_stats: Vec<RepoStat> = Vec::new();
 
     // Limit to avoid rate limiting — take top 30 by recency (already sorted)
     let take = repos.len().min(30);
     for repo in repos.into_iter().take(take) {
-        // Fetch language bytes
         let url = format!("https://api.github.com/repos/bruksama/{}/languages", repo.name);
         if let Ok(resp) = client
             .get(&url)
             .bearer_auth(token)
             .header("Accept", "application/vnd.github+json")
             .send()
-            && let Ok(langs) = resp.json::<HashMap<String, usize>>() {
-                for (lang, bytes) in langs {
-                    *lang_bytes.entry(lang).or_default() += bytes;
-                }
+            && let Ok(langs) = resp.json::<HashMap<String, usize>>()
+        {
+            for (lang, bytes) in langs {
+                *lang_bytes.entry(lang).or_default() += bytes;
             }
-
-        // Fetch commit count for this year
-        let commits = fetch_commit_count(client, token, &repo.name, year).unwrap_or(0);
-        if commits > 0 {
-            repo_stats.push(RepoStat {
-                name: repo.name.clone(),
-                commits,
-                language: repo.language.unwrap_or_else(|| "–".to_owned()),
-                description: repo.description.unwrap_or_default(),
-            });
         }
     }
 
-    // Sort repos by commits desc, keep top 5
-    repo_stats.sort_by_key(|a| std::cmp::Reverse(a.commits));
-    repo_stats.truncate(5);
-
-    // Build language breakdown sorted by bytes desc
     let mut lang_vec: Vec<(String, usize)> = lang_bytes.into_iter().collect();
     lang_vec.sort_by_key(|a| std::cmp::Reverse(a.1));
     lang_vec.truncate(8);
 
-    Ok((lang_vec, repo_stats))
+    Ok(lang_vec)
 }
 
 /// Hour histogram (0–23) of real commit timestamps for one repo, max 2 pages.
@@ -441,47 +469,6 @@ fn fetch_commit_hours(client: &Client, token: &str, repo: &str, year: u16) -> [u
     hours
 }
 
-fn fetch_commit_count(client: &Client, token: &str, repo: &str, year: u16) -> Result<u32> {
-    // Use the commits list endpoint with since/until, count pages
-    let url = format!(
-        "https://api.github.com/repos/bruksama/{}/commits?author=bruksama&since={}-01-01T00:00:00Z&until={}-12-31T23:59:59Z&per_page=1",
-        repo, year, year
-    );
-    let resp = client
-        .get(&url)
-        .bearer_auth(token)
-        .header("Accept", "application/vnd.github+json")
-        .send()?;
-
-    // Try to get total from Link header (last page number)
-    if let Some(link) = resp.headers().get("link") {
-        let link_str = link.to_str().unwrap_or("");
-        if let Some(last) = parse_last_page(link_str) {
-            return Ok(last);
-        }
-    }
-
-    // Fall back: if no Link header, it's 0 or 1 page
-    let commits: serde_json::Value = resp.json()?;
-    if let Some(arr) = commits.as_array() {
-        return Ok(arr.len() as u32);
-    }
-    Ok(0)
-}
-
-fn parse_last_page(link: &str) -> Option<u32> {
-    // Link: <url?page=N>; rel="last"
-    for part in link.split(',') {
-        if part.contains("rel=\"last\"")
-            && let Some(start) = part.find("page=") {
-                let after = &part[start + 5..];
-                let end = after.find(|c: char| !c.is_ascii_digit()).unwrap_or(after.len());
-                return after[..end].parse().ok();
-            }
-    }
-    None
-}
-
 fn compute_longest_streak(weeks: &[[u8; 7]]) -> u32 {
     let mut all: Vec<u8> = Vec::new();
     for week in weeks {
@@ -507,9 +494,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_last_page() {
-        let link = r#"<https://api.github.com/repos/x/y/commits?page=2>; rel="next", <https://api.github.com/repos/x/y/commits?page=5>; rel="last""#;
-        assert_eq!(parse_last_page(link), Some(5));
-        assert_eq!(parse_last_page(""), None);
+    fn test_compute_longest_streak() {
+        let weeks: Vec<[u8; 7]> = vec![[0, 1, 1, 1, 0, 0, 0], [0, 0, 1, 1, 1, 1, 0]];
+        assert_eq!(compute_longest_streak(&weeks), 4);
+        let empty: Vec<[u8; 7]> = vec![];
+        assert_eq!(compute_longest_streak(&empty), 0);
     }
 }
